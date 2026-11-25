@@ -8,9 +8,9 @@ Telegram-бот заметок: `Python 3.13`, `aiogram 3.x`, `gspread`, `openai
 
 ## 2. Карта модулей
 - `bot.py` — общие команды (`/start`, `/help`, `/table`), парная точка входа `sync_notes` (`/refresh` + `🔄 Sync` одним хендлером с двумя декораторами; `sync_table`: `invalidate_cache(user_id_of(event))` + прогрев, одно сообщение `SYNCED`), хелперы `_start_session` / `_ack_and_hide` / `_require_admin`, сборка роутеров (`register_routers`) и запуск (`_start_health_server` ➔ `_setup_bot` ➔ `_run_polling`).
-- `config.py` — `.env`, `Bot`/`Dispatcher`, доступ к Sheets (`notes_sheet_name`, `setup_user_sheets`), настройки AI (`ai_api_key`, `ai_base_url` → `https://openrouter.ai`, `ai_model` → `openrouter/free`).
+- `config.py` — `.env`, `Bot`/`Dispatcher`, доступ к Sheets (`notes_sheet_name`, `setup_user_sheets`), настройки AI-каскада: `ai_api_key`/`ai_base_url` (Google AI Studio, `DEFAULT_AI_BASE_URL`), `ai_model` (`AI_MODEL`, по умолчанию пусто = встроенный список моделей), `backup_ai_*` (OpenRouter), `backup2_ai_*` (Cohere), `has_ai_key()` (хотя бы один ключ).
 - `services/sheets.py` — единственный слой `gspread`: `SheetCache` (TTL 300 с, фоллбэк на stale при 429), `NoteRepository` (в т.ч. `get_ai_prompt`), `ColumnService`.
-- `services/ai_parser.py` — разбор сообщения в `AiNoteDraft`: `fetch_page` (ссылка, таймаут 10 с), `extract_json`, `system_prompt` из шапки листа + `AI_PROMT`, `field_headers`, `draft_fields`, `AiVisionError`. Клиент модели инъектируется. Ссылка без JSON от модели -> `_link_draft` (URL в `title` и в колонку `URL`), для текста — `AiDraftError` с началом ответа (`RAW_PREVIEW_LIMIT`).
+- `services/ai_parser.py` — разбор сообщения в `AiNoteDraft`: `fetch_page` (ссылка, таймаут 10 с), `extract_json`, `system_prompt` из шапки листа + `AI_PROMT`, `field_headers`, `draft_fields`, `AiVisionError`. Клиент модели инъектируется. Каскад `AiProvider` (Google AI Studio ➔ OpenRouter ➔ Cohere) и списки `DEFAULT_FALLBACK_MODELS` / `DEFAULT_VISION_MODELS` / `DEFAULT_BACKUP*`: шаг = одна модель; `_is_retryable` — ошибка API (`404`, `401`, `400`, `429`, `5xx`, таймаут, сеть), а также `RuntimeError`, в тексте которого есть HTTP-статус недоступности или `timeout` (фейки тестов и обёртки провайдеров) ➔ предупреждение в лог + следующий шаг; невалидный JSON для не-ссылки ➔ тоже следующий шаг. Сработавшая пара пишется в `draft.model_name` (`"<провайдер>/<модель>"`). Фото — только Google (`DEFAULT_VISION_MODELS`). Ссылка без JSON от модели -> `_link_draft` (URL в `title` и в колонку `URL`, `model_name` пустой), для текста — последняя ошибка `AiDraftError` с началом ответа (`RAW_PREVIEW_LIMIT`).
 - `services/callback.py` — реестр `Cmd`/`Cb` (в списках индексы или короткие `note_id`: лимит 64 байта). Имя источника всегда едет в хвосте `prefix:<note_id>:<source>` и разбирается через `split(":", maxsplit)` — двоеточия внутри не режутся.
 - `services/buttons.py`, `services/keyboards.py` — тексты и `InlineKeyboardMarkup` (`_rows` проверяет `per_row >= 1`).
 - `services/telegram_io.py` — вывод в Telegram (`show_main_menu`, `status_message`, `send_parts`, `send_error_message`, `alert`) и `user_lock(user_id)`.
@@ -31,11 +31,13 @@ Telegram-бот заметок: `Python 3.13`, `aiogram 3.x`, `gspread`, `openai
 - Кэш: любая запись через бота его инвалидирует; ручные правки видны только после `🔄 Sync` / `/refresh` (`invalidate_cache` + прогрев).
 
 ## 4. ✨ AI Note
-- `AI_API_KEY` пуст — бот работает штатно, кнопка объясняет, что ключ не настроен.
+- Трёхступенчатая схема: **Google AI Studio ➔ резерв OpenRouter ➔ резерв Cohere** (``AI_API_KEY` ➔ `BACKUP_AI_API_KEY` ➔ `BACKUP2_AI_API_KEY`). Ступень без ключа пропускается; `has_ai_key()` = хотя бы один ключ — иначе бот работает штатно, а кнопка объясняет, что ключ не настроен.
+- Внутри Google перебираются модели: `AI_MODEL` (`a,b`) — первыми, затем встроенный `DEFAULT_FALLBACK_MODELS` (`split_models` склеивает оба списка без дублей, а не заменяет один другим); Cohere — `DEFAULT_BACKUP2_MODELS`. Клиенты — синхронный `OpenAI(..., max_retries=0, timeout=MODEL_TIMEOUT)`: `parse` вызывается из `ai_note_handler` в потоке (`asyncio.to_thread`).
+- Фото (`image is not None`) разбирает только Google AI Studio (`DEFAULT_VISION_MODELS`); в резервы фото не уходит. Никто не прочитал фото — `AiVisionError` ➔ подсказка `AI_NO_VISION` (сменить `AI_MODEL`).
+- Сработавшая пара хранится в `AiNoteDraft.model_name` и выводится в предпросмотре подписью `buttons.AI_MODEL_LABEL` (`🤖 <i>Model: ...</i>`); у ссылки-заглушки `model_name` пустой и подпись не выводится.
 - Схема полей (промпт, предпросмотр, запись) строится из `repo.headers()`: всё кроме `ID`, `SOURCE`, `TITLE`, `SCREEN`, `COMMENT`; переименованная `SCREEN` узнаётся через `screen_slot_index`. Служебные имена в коде не зашивать.
 - Кастомные правила — строка `AI_PROMT` на листе (текст из первой непустой колонки после `TITLE`), читается через `get_ai_prompt`.
 - Черновик: `✅ Save`, `🗂 Change source`, `✏️ Edit title`, `✖️ Cancel`; запись — `NoteRepository.create` под `user_lock(user_id)`.
-- Нет vision у модели — `AiVisionError`/`is_vision_error` ➔ подсказка сменить `AI_MODEL`.
 - Язык по умолчанию — русский (`DEFAULT_LANGUAGE` в `system_prompt`): бренды/ссылки/цифры не переводятся, строка `AI_PROMT` может переопределить язык.
 - Промпт запрещает извинения и «нет доступа к ссылке»: даже голый URL без текста страницы модель обязана вернуть JSON (`url`, заголовок из домена/пути). Блокирующие парсинг ссылки (`lnkd.in`, LinkedIn) не валят сценарий: `parse` логирует ответ и возвращает базовый черновик ссылки.
 

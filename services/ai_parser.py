@@ -8,8 +8,15 @@ AI-разбор сообщения в черновик заметки (✨ AI No
   (``AiNoteParser``);
 * готовит черновик к записи: ``draft_fields`` — колонка -> значение.
 
-Клиент модели приходит снаружи (инъекция): тесты подставляют двойник и
-не ходят в сеть.
+Разбор трёхступенчатый: Google AI Studio ➔ резерв OpenRouter ➔ резерв Cohere.
+Внутри провайдера перебираются модели, первая удачная ступень выигрывает,
+а имя сработавшей пары провайдер/модель хранится в ``AiNoteDraft.model_name``.
+Фото разбирает только Google AI Studio (у резервов нет проверенных
+Vision-моделей).
+
+Запросы модели — синхронные (``OpenAI`` идёт в поток из хендлера), а какая
+именно ступень работает, выбрано при сборке парсера (``ai_service``),
+поэтому тесты подставляют свой ``client`` и в сеть не ходят.
 """
 
 from __future__ import annotations
@@ -20,12 +27,19 @@ import logging
 import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from typing import Any, Protocol, Sequence
+from typing import Any, Iterator, Protocol, Sequence
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "AI_PROMPT_HEADER",
+    "DEFAULT_BACKUP2_BASE_URL",
+    "DEFAULT_BACKUP2_MODELS",
+    "DEFAULT_BACKUP_BASE_URL",
+    "DEFAULT_BACKUP_MODEL",
+    "DEFAULT_FALLBACK_MODELS",
+    "DEFAULT_VISION_MODELS",
+    "MODEL_TIMEOUT",
     "PAGE_TEXT_LIMIT",
     "PAGE_TIMEOUT",
     "RAW_PREVIEW_LIMIT",
@@ -33,6 +47,7 @@ __all__ = [
     "AiDraftError",
     "AiNoteDraft",
     "AiNoteParser",
+    "AiProvider",
     "AiVisionError",
     "SERVICE_HEADERS",
     "draft_fields",
@@ -40,9 +55,49 @@ __all__ = [
     "fetch_page",
     "field_headers",
     "is_vision_error",
+    "model_label",
     "page_kind",
+    "split_models",
     "system_prompt",
 ]
+
+#: Имя основного провайдера: Google AI Studio (OpenAI-совместимый API).
+PROVIDER_GOOGLE = "Google AI Studio"
+#: Резервы каскада — включаются только при своих ключах.
+PROVIDER_OPENROUTER = "OpenRouter"
+PROVIDER_COHERE = "Cohere"
+
+#: Модели Google AI Studio, когда ``AI_MODEL`` не задан: пробуются по порядку.
+DEFAULT_FALLBACK_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3-flash",
+)
+#: Модели Google AI Studio для фото: только они читают изображения.
+DEFAULT_VISION_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash",
+)
+
+#: Первый резерв: OpenRouter (бесплатный пул моделей).
+DEFAULT_BACKUP_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_BACKUP_MODEL = "openrouter/free"
+#: Второй резерв: Cohere через его OpenAI-совместимый эндпоинт.
+DEFAULT_BACKUP2_BASE_URL = "https://api.cohere.com/compatibility/v1"
+DEFAULT_BACKUP2_MODELS = (
+    "command-a-plus-05-2026",
+    "command-a-03-2025",
+    "command-r7b-12-2024",
+    "command-r-plus-08-2024",
+)
+
+#: Таймаут одного запроса к модели, секунды.
+MODEL_TIMEOUT = 45.0
 
 #: Сколько символов ответа модели кладём в текст ошибки и в лог.
 RAW_PREVIEW_LIMIT = 150
@@ -98,6 +153,31 @@ class AiClient(Protocol):
     chat: Any
 
 
+@dataclass(frozen=True)
+class AiProvider:
+    """Одна ступень каскада: клиент провайдера и порядок проб моделей.
+
+    ``vision_models`` — модели для фото (только у Google AI Studio);
+    такие шаги срабатывают, если модель из ``models`` не отдала черновик.
+    """
+
+    name: str
+    client: AiClient
+    models: tuple[str, ...]
+    vision_models: tuple[str, ...] = ()
+
+    def steps(self, image: bytes | None) -> Iterator[str]:
+        """Модели этой ступени по порядку — без повторов, с vision для фото."""
+        candidates = self.models
+        if image is not None:
+            candidates = (*candidates, *self.vision_models)
+        seen: set[str] = set()
+        for model in candidates:
+            if model and model not in seen:
+                seen.add(model)
+                yield model
+
+
 class AiDraftError(ValueError):
     """Модель вернула не тот ответ — черновик собрать нельзя."""
 
@@ -123,6 +203,69 @@ def is_vision_error(error: Exception) -> bool:
     """Ошибка провайдера именно из-за картинки (модель без поддержки vision)."""
     text = str(error).lower()
     return any(marker in text for marker in _VISION_MARKERS)
+
+
+#: Ошибки API, после которых имеет смысл сразу пробовать следующую модель:
+#: провайдер не знает модели (404/400), ключ не принят (401), квота или
+#: лимит (429), сбой 5xx, таймаут, обрыв соединения. Всё это — повод перейти
+#: к следующему шагу, а не падать со сценарием. Класс ищется по имени в MRO
+#: (``openai`` импортируется только реальным клиентом), поэтому модуль
+#: остаётся независимым от SDK.
+_RETRYABLE_ERRORS = (
+    "APIError",
+    "APIStatusError",
+    "APIConnectionError",
+    "APITimeoutError",
+    "Timeout",
+    "ConnectionError",
+)
+#: HTTP-статусы недоступности провайдера: часто приезжают текстом внутри
+#: ``RuntimeError`` (фейки тестов, обёртки провайдеров) — самое время
+#: переключить модель/провайдера.
+_RETRYABLE_STATUSES = ("400", "401", "404", "429", "500", "502", "503", "504")
+#: Номер статуса в тексте ошибки: границы — цифры не из чужого числа.
+_STATUS_RE = re.compile(r"(?<!\d)(?:" + "|".join(_RETRYABLE_STATUSES) + r")(?!\d)")
+
+
+def split_models(value: str, fallback: Sequence[str] = ()) -> tuple[str, ...]:
+    """
+    Модели из строки (``"a,b; c"``) плюс запасной список — без потерь.
+
+    Переменная окружения ``AI_MODEL=one,two`` задаёт порядок проб внутри
+    провайдера, а ``fallback`` (обычно ``DEFAULT_FALLBACK_MODELS``) дописывается
+    ПОСЛЕ неё: настроенная модель не теряется, а встроенный список остаётся
+    резервом. Дубликаты убираются с сохранением порядка.
+    """
+    names = [name.strip() for name in re.split(r"[,;\s]+", value or "") if name.strip()]
+    models: list[str] = []
+    for name in (*names, *(str(item).strip() for item in fallback)):
+        if name and name not in models:
+            models.append(name)
+    return tuple(models)
+
+
+def model_label(name: str, model: str) -> str:
+    """Подпись сработавшей ступени: ``Google AI Studio/gemini-3-flash``."""
+    return f"{name}/{model}" if model else name
+
+
+def _is_retryable(error: Exception) -> bool:
+    """
+    Стоит ли молча перейти к следующей модели/провайдеру.
+
+    True — ошибка API (404/400/401/429/5xx), таймаут или сетевое падение:
+    лог получает предупреждение с провайдером и моделью, а сценарий идёт
+    дальше по каскаду. ``RuntimeError`` (фейки тестов и обёртки провайдеров)
+    тоже ретраится, если в тексте есть HTTP-статус недоступности или
+    ``timeout``. False — всё остальное (ошибка, видная пользователю).
+    """
+    mro = {cls.__name__ for cls in type(error).__mro__}
+    if not mro.isdisjoint(_RETRYABLE_ERRORS) or isinstance(error, OSError):
+        return True
+    if not isinstance(error, RuntimeError):
+        return False
+    text = str(error).lower()
+    return _STATUS_RE.search(text) is not None or "timeout" in text
 
 
 def field_headers(
@@ -193,6 +336,8 @@ class AiNoteDraft:
     fields: dict[str, str] = field(default_factory=dict)
     #: file_id фото Telegram для колонки SCREEN (в модель уходит сама картинка).
     screen: str = ""
+    #: Сработавшая ступень каскада: ``"<провайдер>/<модель>"`` (или пусто).
+    model_name: str = ""
 
 
 # --- Ссылки ---
@@ -309,11 +454,48 @@ class AiNoteParser:
     Системный промпт собирается из кастомных правил пользователя
     (``ai_prompt``), списка существующих источников и пользовательских
     колонок листа: модель сразу отвечает в нужной схеме.
+
+    Три ступени каскада — ``AiProvider`` по порядку: Google AI Studio
+    ➔ OpenRouter ➔ Cohere. Фото получает только Google AI Studio
+    (``vision_models``). Каждый шаг — одна модель; при ошибке API
+    (404/429/400/5xx, таймаут, сеть) или невалидном JSON для не-ссылки
+    пишется предупреждение и берётся следующий шаг.
     """
 
-    def __init__(self, client: AiClient, model: str) -> None:
-        self._client = client
-        self._model = model
+    def __init__(
+        self,
+        client: AiClient,
+        model: str,
+        fallback_models: Sequence[str] = DEFAULT_FALLBACK_MODELS,
+        vision_models: Sequence[str] = DEFAULT_VISION_MODELS,
+        providers: Sequence[AiProvider] = (),
+    ) -> None:
+        """
+        ``client``/``model`` — основная ступень (Google AI Studio).
+
+        ``fallback_models`` пробуются, если настроенной модели нет или
+        она ответила ошибкой. ``providers`` — резервы после неё в заданном
+        порядке; по умолчанию без резервов (а фото они всё равно не берут).
+        """
+        primary = AiProvider(
+            name=PROVIDER_GOOGLE,
+            client=client,
+            models=split_models(model, fallback_models),
+            vision_models=tuple(vision_models),
+        )
+        self._providers: tuple[AiProvider, ...] = (primary, *providers)
+
+    def providers(self, image: bytes | None = None) -> tuple[AiProvider, ...]:
+        """
+        Ступени каскада для этого сообщения: для фото — только Google.
+
+        Тексты и ссылки идут по всем резервам: Google AI Studio ➔ OpenRouter
+        ➔ Cohere. У резервов нет проверенных Vision-моделей, поэтому фото
+        в них не отправляется вовсе.
+        """
+        if image is not None:
+            return self._providers[:1]
+        return self._providers
 
     def parse(
         self,
@@ -324,39 +506,84 @@ class AiNoteParser:
         columns: Sequence[str] = (),
         ai_prompt: str = "",
     ) -> AiNoteDraft:
-        """Черновик заметки из сообщения (текст, ссылка или фото)."""
-        try:
-            response = self._client.chat.completions.create(
-                model=self._model,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": system_prompt(sources, columns, ai_prompt),
-                    },
-                    {"role": "user", "content": self._content(text, image)},
-                ],
-                temperature=0,
-            )
-        except Exception as error:
-            # Фото + жалоба модели на изображение = нужна Vision-модель.
-            if image is not None and is_vision_error(error):
-                raise AiVisionError(self._model) from error
-            raise
-        raw = response.choices[0].message.content or ""
-        try:
-            return self._draft_from(raw, file_id=file_id, wanted=columns)
-        except AiDraftError:
-            if page_kind(text) != "link":
-                raise
-            # Блокирующие парсинг ссылки (lnkd.in, LinkedIn) часто приводят
-            # к ответу «не могу открыть ссылку». Не роняем сценарий:
-            # отдаём базовый черновик, который пользователь доделает сам.
-            logger.warning(
-                "AI returned no usable JSON for link %s: %r",
-                text.strip(),
-                (raw or "").strip()[:RAW_PREVIEW_LIMIT],
-            )
-            return self._link_draft(text, file_id=file_id, wanted=columns)
+        """
+        Черновик заметки из сообщения (текст, ссылка или фото).
+
+        Первая удачная модель выигрывает; её имя уходит в
+        ``draft.model_name`` (``"<провайдер>/<модель>"``). Если сработала
+        только ссылка-заглушка (никто не вернул JSON), ``model_name``
+        остаётся пустым — подпись «Model:» тогда не выводится.
+        """
+        system = system_prompt(sources, columns, ai_prompt)
+        user = self._content(text, image)
+        problem: Exception | None = None
+        for provider in self.providers(image):
+            for model in provider.steps(image):
+                try:
+                    raw = self._ask(provider, model, system, user)
+                except Exception as error:
+                    problem = error
+                    if image is not None and is_vision_error(error):
+                        # Не фото-модель: пробуем следующую модель Google.
+                        logger.warning(
+                            "AI provider %s model %s cannot read images: %s",
+                            provider.name,
+                            model,
+                            error,
+                        )
+                        continue
+                    if not _is_retryable(error):
+                        raise
+                    logger.warning(
+                        "AI provider %s model %s failed: %s",
+                        provider.name,
+                        model,
+                        error,
+                    )
+                    continue
+                try:
+                    draft = self._draft_from(raw, file_id=file_id, wanted=columns)
+                except AiDraftError as error:
+                    problem = error
+                    if page_kind(text) != "link":
+                        logger.warning(
+                            "AI provider %s model %s returned no usable JSON: %r",
+                            provider.name,
+                            model,
+                            (raw or "").strip()[:RAW_PREVIEW_LIMIT],
+                        )
+                        continue
+                    logger.warning(
+                        "AI provider %s model %s returned no usable JSON "
+                        "for link %s: %r",
+                        provider.name,
+                        model,
+                        text.strip(),
+                        (raw or "").strip()[:RAW_PREVIEW_LIMIT],
+                    )
+                    return self._link_draft(text, file_id=file_id, wanted=columns)
+
+                draft.model_name = model_label(provider.name, model)
+                return draft
+        if image is not None:
+            # Фото: резервов нет, Google не справился — нужна Vision-модель.
+            raise AiVisionError("All Google AI Studio models failed on the photo.")
+        if problem is not None:
+            raise problem
+        return self._link_draft(text, file_id=file_id, wanted=columns)
+
+    @staticmethod
+    def _ask(provider: AiProvider, model: str, system: str, user: Any) -> str:
+        """Один запрос к модели провайдера; возвращает текст ответа."""
+        response = provider.client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            temperature=0,
+        )
+        return response.choices[0].message.content or ""
 
     @staticmethod
     def _link_draft(

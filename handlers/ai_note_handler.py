@@ -21,16 +21,36 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
-from config import ai_api_key, ai_base_url, ai_model
+from config import (
+    ai_api_key,
+    ai_base_url,
+    ai_model,
+    backup2_ai_api_key,
+    backup2_ai_base_url,
+    backup2_ai_model,
+    backup_ai_api_key,
+    backup_ai_base_url,
+    backup_ai_model,
+    has_ai_key,
+)
 from handlers.notes_common import repo_of
 from services import buttons, keyboards
 from services.ai_parser import (
+    DEFAULT_BACKUP2_MODELS,
+    DEFAULT_BACKUP_MODEL,
+    DEFAULT_FALLBACK_MODELS,
+    DEFAULT_VISION_MODELS,
+    MODEL_TIMEOUT,
+    PROVIDER_COHERE,
+    PROVIDER_OPENROUTER,
     SERVICE_HEADERS,
     AiNoteDraft,
     AiNoteParser,
+    AiProvider,
     AiVisionError,
     draft_fields,
     field_headers,
+    split_models,
 )
 from services.callback import Cb, Cmd
 from services.sheets import (
@@ -77,14 +97,61 @@ def ai_client() -> Any:
 
     ``AiNoteParser.parse`` синхронный и уже выполняется в отдельном потоке
     (``asyncio.to_thread``), поэтому async-клиент не нужен — ``AsyncOpenAI``
-    вернул бы корутину без ``.choices``.
+    вернул бы корутину без ``.choices``. ``max_retries=0``: повторы внутри
+    SDK съели бы время, быстрее перейти к следующей модели/провайдеру.
     """
     key = ai_api_key()
     if not key:
         raise RuntimeError("AI_API_KEY is not set.")
     from openai import OpenAI
 
-    return OpenAI(api_key=key, base_url=ai_base_url())
+    return OpenAI(
+        api_key=key,
+        base_url=ai_base_url(),
+        max_retries=0,
+        timeout=MODEL_TIMEOUT,
+    )
+
+
+def _provider_client(api_key: str, base_url: str) -> Any:
+    """Синхронный клиент резервного провайдера (тот же контракт, что у основного)."""
+    from openai import OpenAI
+
+    return OpenAI(
+        api_key=api_key,
+        base_url=base_url,
+        max_retries=0,
+        timeout=MODEL_TIMEOUT,
+    )
+
+
+def backup_providers() -> tuple[AiProvider, ...]:
+    """
+    Резервы каскада после Google AI Studio — по порядку и только с ключом.
+
+    Без ключа ступень не создаётся: нечего пробовать. OpenRouter — первый
+    резерв (бесплатный пул моделей), Cohere — второй (``command-*``).
+    """
+    providers: list[AiProvider] = []
+    openrouter_key = backup_ai_api_key()
+    if openrouter_key:
+        providers.append(
+            AiProvider(
+                name=PROVIDER_OPENROUTER,
+                client=_provider_client(openrouter_key, backup_ai_base_url()),
+                models=split_models(backup_ai_model(), (DEFAULT_BACKUP_MODEL,)),
+            )
+        )
+    cohere_key = backup2_ai_api_key()
+    if cohere_key:
+        providers.append(
+            AiProvider(
+                name=PROVIDER_COHERE,
+                client=_provider_client(cohere_key, backup2_ai_base_url()),
+                models=split_models(backup2_ai_model(), DEFAULT_BACKUP2_MODELS),
+            )
+        )
+    return tuple(providers)
 
 
 def ai_fields(headers: list[str]) -> list[str]:
@@ -93,8 +160,24 @@ def ai_fields(headers: list[str]) -> list[str]:
 
 
 def ai_service() -> AiNoteParser:
-    """Парсер модели из окружения (тесты подменяют эту функцию)."""
-    return AiNoteParser(ai_client(), ai_model())
+    """
+    Парсер каскада Google AI Studio ➔ OpenRouter ➔ Cohere (тесты подменяют).
+
+    Основная ступень — Google AI Studio; без ключа его модели возвращают
+    ошибку авторизации, и разбор уходит на резервы. Без единого ключа —
+    ``RuntimeError``, как и раньше.
+    """
+    if not has_ai_key():
+        raise RuntimeError("AI_API_KEY is not set.")
+    # ``fallback_models`` — только встроенный список: ``AI_MODEL`` уже передан
+    # основным ``model``, а ``split_models`` допишет резерв после него.
+    return AiNoteParser(
+        ai_client(),
+        ai_model(),
+        fallback_models=DEFAULT_FALLBACK_MODELS,
+        vision_models=DEFAULT_VISION_MODELS,
+        providers=backup_providers(),
+    )
 
 
 def _pick_source(source: str, known: list[str]) -> str:
@@ -155,6 +238,15 @@ def _field_text(headers: list[str], values: dict[str, str]) -> str:
         if value and not is_empty(value):
             lines.append(f"<b>{escape_html(header)}:</b> {escape_html(value)}")
     return with_min_width("\n".join(lines))
+
+
+def _draft_text(headers: list[str], values: dict[str, str], draft: AiNoteDraft) -> str:
+    """Предпросмотр + аккуратная подпись сработавшей модели (если известна)."""
+    text = _field_text(headers, values)
+    if not draft.model_name:
+        return text
+    caption = buttons.AI_MODEL_LABEL.format(model=escape_html(draft.model_name))
+    return f"{text}\n\n{caption}"
 
 
 def _has_content(draft: AiNoteDraft) -> bool:
@@ -227,7 +319,7 @@ async def show_draft(
     await state.update_data(ai_headers=headers)
     await state.set_state(AiStates.wait_message)
     await state.update_data(draft=draft, mode="draft")
-    text = _field_text(preview_headers(headers, draft), preview_values(draft))
+    text = _draft_text(preview_headers(headers, draft), preview_values(draft), draft)
     await show_main_menu(event, text, keyboards.ai_draft())
 
 
@@ -303,7 +395,7 @@ async def ask_ai_note(
 ) -> None:
     """Экран ✨ AI Note: ждём скриншот, ссылку или текст."""
     await state.clear()
-    if not ai_api_key():
+    if not has_ai_key():
         await show_main_menu(event, buttons.AI_NO_KEY, keyboards.back_to_main())
         return
     await state.set_state(AiStates.wait_message)
@@ -342,7 +434,7 @@ async def got_ai_message(message: types.Message, state: FSMContext) -> None:
         # В режиме предпросмотра текст — это подсказка, а не новое сообщение
         await status_message(message, buttons.AI_NOTE_PROMPT)
         return
-    if not ai_api_key():
+    if not has_ai_key():
         await status_message(message, buttons.AI_NO_KEY)
         await ask_ai_note(message, state)
         return
@@ -351,8 +443,8 @@ async def got_ai_message(message: types.Message, state: FSMContext) -> None:
         image = await _download_photo(message)
         draft = await analyze(message, repo, image)
     except AiVisionError as e:
-        # Модель из AI_MODEL не умеет смотреть картинки — подсказываем Vision.
-        logger.warning("AI Note photo rejected by model: %s", e)
+        # Ни одна модель не прочитала картинку — подсказываем Vision-модель.
+        logger.warning("AI Note photo rejected by models: %s", e)
         await show_main_menu(
             message, buttons.AI_NO_VISION, keyboards.new_source_cancel()
         )
@@ -519,5 +611,6 @@ __all__ = [
     "ai_service",
     "analyze",
     "ask_ai_note",
+    "backup_providers",
     "show_draft",
 ]

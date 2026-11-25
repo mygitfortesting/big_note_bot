@@ -17,14 +17,31 @@ from config import (
     ai_api_key,
     ai_base_url,
     ai_model,
+    backup2_ai_api_key,
+    backup2_ai_base_url,
+    backup2_ai_model,
+    backup_ai_api_key,
+    backup_ai_base_url,
+    backup_ai_model,
+    has_ai_key,
 )
 from handlers import ai_note_handler
 from services import ai_parser, buttons, keyboards
 from services.ai_parser import (
     AI_PROMPT_HEADER,
+    DEFAULT_BACKUP2_BASE_URL,
+    DEFAULT_BACKUP2_MODELS,
+    DEFAULT_BACKUP_BASE_URL,
+    DEFAULT_BACKUP_MODEL,
+    DEFAULT_FALLBACK_MODELS,
+    DEFAULT_VISION_MODELS,
+    PROVIDER_COHERE,
+    PROVIDER_GOOGLE,
+    PROVIDER_OPENROUTER,
     AiDraftError,
     AiNoteDraft,
     AiNoteParser,
+    AiProvider,
 )
 from services.callback import Cb
 from services.sheets import NoteRepository
@@ -76,9 +93,50 @@ def _client(ai_client: UseAi) -> Any:
     return SimpleNamespace(chat=ai_client["chat"])
 
 
+def _stub(
+    reply: str = AI_REPLY, error: str | None = None
+) -> tuple[UseAi, list[dict[str, Any]]]:
+    """Клиент резерва: записывает запросы, отвечает ``reply`` или бросает ошибку."""
+    calls: list[dict[str, Any]] = []
+
+    def create(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        if error:
+            raise RuntimeError(error)
+        message = SimpleNamespace(content=reply)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    state: UseAi = {"chat": SimpleNamespace(completions=SimpleNamespace(create=create))}
+    return state, calls
+
+
+def _providers(
+    openrouter: UseAi | None = None, cohere: UseAi | None = None
+) -> list[AiProvider]:
+    """Резервы каскада после Google AI Studio (None — ступень без ключа)."""
+    providers: list[AiProvider] = []
+    if openrouter is not None:
+        providers.append(
+            AiProvider(
+                name=PROVIDER_OPENROUTER,
+                client=_client(openrouter),
+                models=(DEFAULT_BACKUP_MODEL,),
+            )
+        )
+    if cohere is not None:
+        providers.append(
+            AiProvider(
+                name=PROVIDER_COHERE,
+                client=_client(cohere),
+                models=DEFAULT_BACKUP2_MODELS,
+            )
+        )
+    return providers
+
+
 def _use_ai_key(monkeypatch: pytest.MonkeyPatch, ai_client: UseAi) -> None:
     """Ключ модели для хендлера: настоящий клиент провайдера не создаётся."""
-    monkeypatch.setattr(ai_note_handler, "ai_api_key", lambda: "test-key")
+    monkeypatch.setattr(ai_note_handler, "has_ai_key", lambda: True)
     monkeypatch.setattr(
         ai_note_handler,
         "ai_service",
@@ -128,15 +186,36 @@ def _draft(state: FakeState, text: str = "Forwarded text") -> Any:
 def test_without_key_main_menu_still_works(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Главное меню содержит ✨ AI Note, пустой ключ его не ломает."""
+    """Главное меню содержит ✨ AI Note, пустые ключи его не ломают."""
     texts = [button.text for button in flat(keyboards.main_menu())]
 
     assert buttons.AI_NOTE in texts
-    for name in ("AI_API_KEY", "AI_BASE_URL", "AI_MODEL"):
+    for name in (
+        "AI_API_KEY",
+        "AI_BASE_URL",
+        "AI_MODEL",
+        "BACKUP_AI_API_KEY",
+        "BACKUP_AI_BASE_URL",
+        "BACKUP_AI_MODEL",
+        "BACKUP2_AI_API_KEY",
+        "BACKUP2_AI_BASE_URL",
+        "BACKUP2_AI_MODEL",
+    ):
         monkeypatch.delenv(name, raising=False)
+    # Основная ступень — Google AI Studio; пустая модель = встроенный каскад.
     assert ai_api_key() == ""
     assert ai_base_url() == DEFAULT_AI_BASE_URL
-    assert ai_model() == DEFAULT_AI_MODEL
+    assert DEFAULT_AI_BASE_URL == (
+        "https://generativelanguage.googleapis.com/v1beta/openai/"
+    )
+    assert ai_model() == DEFAULT_AI_MODEL == ""
+    # Резервы по умолчанию: OpenRouter ➔ Cohere.
+    assert backup_ai_api_key() == "" and backup2_ai_api_key() == ""
+    assert backup_ai_base_url() == DEFAULT_BACKUP_BASE_URL
+    assert backup_ai_model() == DEFAULT_BACKUP_MODEL == "openrouter/free"
+    assert backup2_ai_base_url() == DEFAULT_BACKUP2_BASE_URL
+    assert backup2_ai_model() == ",".join(DEFAULT_BACKUP2_MODELS)
+    assert not has_ai_key()
 
 
 # --- Сервис разбора ---
@@ -165,7 +244,11 @@ def test_ai_client_returns_sync_client(monkeypatch: pytest.MonkeyPatch) -> None:
     client = ai_note_handler.ai_client()
 
     assert isinstance(client, _SyncClient)
-    assert created == {"api_key": "test-key", "base_url": "https://ai"}
+    assert created["api_key"] == "test-key"
+    assert created["base_url"] == "https://ai"
+    # Повторы внутри SDK съели бы время: каскад сам переходит к след. модели.
+    assert created["max_retries"] == 0
+    assert created["timeout"] == ai_parser.MODEL_TIMEOUT
 
 
 def test_ai_client_requires_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -299,6 +382,189 @@ def test_parse_keeps_only_known_columns_and_file_id(ai_client: UseAi) -> None:
     assert draft.fields == {"PRICE": "10$"} and draft.screen == "photo-1"
 
 
+# --- Каскад провайдеров: Google AI Studio ➔ OpenRouter ➔ Cohere ---
+
+
+def test_ai_service_builds_three_step_cascade(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Все три ключа: ai_service даёт каскад Google ➔ OpenRouter ➔ Cohere."""
+    clients: list[dict[str, Any]] = []
+
+    class _SyncClient:
+        """Подмена openai.OpenAI: запоминает аргументы и отдаёт себя."""
+
+        def __init__(self, **kwargs: Any) -> None:
+            self.args = kwargs
+            clients.append(kwargs)
+
+    monkeypatch.setattr(openai, "OpenAI", _SyncClient)
+    monkeypatch.setenv("AI_API_KEY", "google-key")
+    monkeypatch.setenv("BACKUP_AI_API_KEY", "openrouter-key")
+    monkeypatch.setenv("BACKUP2_AI_API_KEY", "cohere-key")
+    monkeypatch.delenv("AI_MODEL", raising=False)
+
+    providers = ai_note_handler.ai_service().providers()
+
+    assert [provider.name for provider in providers] == [
+        PROVIDER_GOOGLE,
+        PROVIDER_OPENROUTER,
+        PROVIDER_COHERE,
+    ]
+    # Модели основной ступени — встроенный список: AI_MODEL не задан.
+    assert providers[0].models[: len(DEFAULT_FALLBACK_MODELS)] == (
+        DEFAULT_FALLBACK_MODELS
+    )
+    assert providers[0].vision_models == DEFAULT_VISION_MODELS
+    assert providers[1].models == (DEFAULT_BACKUP_MODEL,)
+    assert providers[2].models == DEFAULT_BACKUP2_MODELS
+    # Клиенты — синхронные OpenAI с max_retries=0 и своим base_url.
+    assert [args["base_url"] for args in clients] == [
+        DEFAULT_AI_BASE_URL,
+        DEFAULT_BACKUP_BASE_URL,
+        DEFAULT_BACKUP2_BASE_URL,
+    ]
+    assert all(args["max_retries"] == 0 for args in clients)
+
+
+def test_ai_service_skips_backups_without_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Без ключей резервов остаётся только Google; без любого ключа — RuntimeError."""
+
+    class _SyncClient:
+        """Подмена openai.OpenAI (сеть не трогаем)."""
+
+        def __init__(self, **kwargs: Any) -> None:
+            self.args = kwargs
+
+    monkeypatch.setattr(openai, "OpenAI", _SyncClient)
+    monkeypatch.setenv("AI_API_KEY", "google-key")
+    for name in ("BACKUP_AI_API_KEY", "BACKUP2_AI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+    assert [p.name for p in ai_note_handler.ai_service().providers()] == [
+        PROVIDER_GOOGLE
+    ]
+
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="AI_API_KEY"):
+        ai_note_handler.ai_service()
+
+
+def test_text_cascade_google_then_openrouter(ai_client: UseAi) -> None:
+    """Google не знает модели — разбор уходит в OpenRouter, имя в draft.model_name."""
+    ai_client["error"] = "404: model not found"
+    openrouter, calls = _stub()
+
+    draft = AiNoteParser(
+        _client(ai_client),
+        "test-model",
+        fallback_models=(),
+        providers=_providers(openrouter),
+    ).parse("Forwarded text")
+
+    assert draft.title == "AI title"
+    assert draft.model_name == f"{PROVIDER_OPENROUTER}/{DEFAULT_BACKUP_MODEL}"
+    assert calls[0]["model"] == DEFAULT_BACKUP_MODEL
+
+
+def test_text_cascade_falls_back_to_cohere(ai_client: UseAi) -> None:
+    """Оба первых провайдера отказали — черновик собирает Cohere из своих моделей."""
+    ai_client["error"] = "429: rate limit"
+    openrouter, openrouter_calls = _stub(error="401: unauthorized")
+    cohere, cohere_calls = _stub()
+
+    draft = AiNoteParser(
+        _client(ai_client),
+        "test-model",
+        fallback_models=(),
+        providers=_providers(openrouter, cohere),
+    ).parse("Forwarded text")
+
+    assert draft.model_name == f"{PROVIDER_COHERE}/{DEFAULT_BACKUP2_MODELS[0]}"
+    assert openrouter_calls and cohere_calls[0]["model"] == DEFAULT_BACKUP2_MODELS[0]
+
+
+def test_invalid_json_tries_next_model_within_provider(ai_client: UseAi) -> None:
+    """Невалидный JSON для текста — сразу следующая модель Google, а не ошибка."""
+    fallbacks = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
+    ai_client["reply"] = "Sorry, no JSON"
+    calls = ai_client["calls"]
+
+    with pytest.raises(ai_parser.AiDraftError):
+        AiNoteParser(
+            _client(ai_client),
+            "first-model",
+            fallback_models=fallbacks,
+        ).parse("Forwarded text")
+
+    # ``split_models`` не теряет ни основную модель, ни запасные.
+    assert [call["model"] for call in calls] == ["first-model", *fallbacks]
+
+
+@pytest.mark.parametrize(
+    ("value", "fallback", "expected"),
+    [
+        pytest.param(
+            "m1",
+            ("m2", "m3"),
+            ("m1", "m2", "m3"),
+            id="primary-plus-fallback",
+        ),
+        pytest.param("a, b;c", (), ("a", "b", "c"), id="env-list"),
+        pytest.param("a,b", ("b", "c"), ("a", "b", "c"), id="no-duplicates"),
+        pytest.param("", ("m2",), ("m2",), id="fallback-only"),
+        pytest.param("", (), (), id="empty"),
+    ],
+)
+def test_split_models_merges_primary_and_fallbacks(
+    value: str, fallback: tuple[str, ...], expected: tuple[str, ...]
+) -> None:
+    """split_models: настроенные модели + запасные, без потерь и дублей."""
+    assert ai_parser.split_models(value, fallback) == expected
+
+
+def test_photo_is_sent_to_google_only(ai_client: UseAi) -> None:
+    """Фото не уходит в резервы: OpenRouter и Cohere его вовсе не видят."""
+    openrouter, openrouter_calls = _stub()
+    cohere, cohere_calls = _stub()
+    parser = AiNoteParser(
+        _client(ai_client),
+        "test-model",
+        fallback_models=(),
+        providers=_providers(openrouter, cohere),
+    )
+
+    assert parser.providers(b"\xff\xd8jpeg") == parser.providers()[:1]
+    assert not openrouter_calls and not cohere_calls
+    # Без фото те же ступени идут в полном составе.
+    assert len(parser.providers()) == 3
+
+
+def test_google_vision_models_receive_photo(ai_client: UseAi) -> None:
+    """Модель без vision отвергла фото — Vision-модель Google спасает разбор."""
+    calls = ai_client["calls"]
+
+    def create(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        if kwargs["model"] != DEFAULT_VISION_MODELS[0]:
+            raise RuntimeError("400: This model does not support image_url input")
+        message = SimpleNamespace(content=AI_REPLY)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    completions = SimpleNamespace(create=create)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+
+    draft = AiNoteParser(client, "test-model", fallback_models=()).parse(
+        "", image=b"\xff\xd8jpeg", file_id="big"
+    )
+
+    assert draft.model_name == f"{PROVIDER_GOOGLE}/{DEFAULT_VISION_MODELS[0]}"
+    assert [call["model"] for call in calls] == ["test-model", DEFAULT_VISION_MODELS[0]]
+    assert draft.screen == "big"
+
+
 @pytest.mark.parametrize(
     "reply",
     [
@@ -404,6 +670,9 @@ def test_ai_note_without_key_explains_setup(
 ) -> None:
     """Без AI_API_KEY бот работает, а ✨ AI Note объясняет, что ключа нет."""
     monkeypatch.setattr(ai_note_handler, "ai_api_key", lambda: "")
+    # has_ai_key() смотрит и на резервы: .env с BACKUP*_AI_API_KEY не должен
+    # включать подсветку «ключа нет» в «ключ есть».
+    monkeypatch.setattr(ai_note_handler, "has_ai_key", lambda: False)
     repo, _ = repo_for([note_row("1", "Blog", "a")])
     use_repo(repo)
     state = FakeState()
@@ -415,17 +684,28 @@ def test_ai_note_without_key_explains_setup(
     assert state.state is None
 
 
-@pytest.mark.parametrize("has_key", [True, False], ids=["with-key", "without-key"])
+@pytest.mark.parametrize(
+    "key_env",
+    ["AI_API_KEY", "BACKUP_AI_API_KEY", "none"],
+    ids=["google-key", "backup-key", "without-key"],
+)
 @pytest.mark.parametrize("via_command", [True, False], ids=["command", "button"])
 def test_ai_note_entry_points_share_scenario(
     use_repo: UseRepo,
     monkeypatch: pytest.MonkeyPatch,
-    has_key: bool,
+    key_env: str,
     via_command: bool,
 ) -> None:
     """«/ai_note» и «✨ AI Note» — один хендлер: один экран и одно состояние."""
-    key = "test-key" if has_key else ""
-    monkeypatch.setattr(ai_note_handler, "ai_api_key", lambda: key)
+    has_key = key_env != "none"
+    # Ключ может жить и на резервной ступени: режим проверяем через
+    # has_ai_key(), а `.env` изолируем — остальные ключи удалены.
+    monkeypatch.setattr(ai_note_handler, "has_ai_key", lambda: has_key)
+    for name in ("AI_API_KEY", "BACKUP_AI_API_KEY", "BACKUP2_AI_API_KEY"):
+        if name == key_env:
+            monkeypatch.setenv(name, "test-key")
+        else:
+            monkeypatch.delenv(name, raising=False)
     repo, _ = repo_for([note_row("1", "Blog", "a")])
     use_repo(repo)
     state = FakeState()
@@ -639,3 +919,33 @@ def test_ai_note_photo_on_text_model_hints_vision(
     assert photo_message.sent[-1]["text"] == buttons.AI_NO_VISION
     assert "AI_MODEL" in buttons.AI_NO_VISION
     assert len(sheet.rows) == 2
+
+
+def test_ai_note_draft_shows_model_caption(
+    use_repo: UseRepo, monkeypatch: pytest.MonkeyPatch, ai_client: UseAi
+) -> None:
+    """В предпросмотре черновика видна подпись 🤖 <i>Model: …</i> сработавшей пары."""
+    _, _, state = _setup_ai(monkeypatch, ai_client, use_repo)
+    draft_message = _draft(state, "Some forwarded text")
+
+    preview = draft_message.sent[-1]["text"]
+    caption = buttons.AI_MODEL_LABEL.format(model=f"{PROVIDER_GOOGLE}/test-model")
+
+    assert caption in preview
+    # Подпись идёт после полей черновика, а не вместо них.
+    assert preview.index("AI title") < preview.index(caption)
+
+
+def test_ai_note_link_draft_without_model_hides_caption(
+    use_repo: UseRepo, monkeypatch: pytest.MonkeyPatch, ai_client: UseAi
+) -> None:
+    """Ссылка-заглушка (никто не вернул JSON) — подписи модели в предпросмотре нет."""
+    ai_client["reply"] = "Sorry, I cannot open this link."
+    monkeypatch.setattr(ai_parser, "fetch_page", lambda url: ("", ""))
+    _, _, state = _setup_ai(monkeypatch, ai_client, use_repo)
+
+    link_message = _draft(state, "https://lnkd.in/eAbCdEf")
+
+    preview = link_message.sent[-1]["text"]
+    assert "https://lnkd.in/eAbCdEf" in preview
+    assert buttons.AI_MODEL_LABEL.split("{")[0] not in preview

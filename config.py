@@ -57,30 +57,92 @@ ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 
 # --- AI-разбор заметок (✨ AI Note) ---
 
-#: Ключ AI-провайдера; без него бот работает как обычно, а ✨ AI Note
-#: отвечает, что AI-ключ не настроен.
+#: Ключ основного AI-провайдера (Google AI Studio); без него и без
+#: резервных ключей бот работает как обычно, а ✨ AI Note отвечает,
+#: что AI-ключ не настроен.
 AI_API_KEY_ENV = "AI_API_KEY"
-#: Эндпоинт AI-провайдера (OpenRouter по умолчанию).
+#: Эндпоинт основного AI-провайдера (Google AI Studio по умолчанию).
 AI_BASE_URL_ENV = "AI_BASE_URL"
-#: Модель по умолчанию для разбора заметок.
-DEFAULT_AI_MODEL = "openrouter/free"
-#: Базовый URL по умолчанию: без своего прокси ходим в OpenRouter.
-DEFAULT_AI_BASE_URL = "https://openrouter.ai"
+#: Модель основного провайдера; пусто — берётся встроенный список
+#: ``DEFAULT_FALLBACK_MODELS`` из ``services.ai_parser``.
+DEFAULT_AI_MODEL = ""
+#: Базовый URL по умолчанию: Google AI Studio (OpenAI-совместимый API).
+DEFAULT_AI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+#: Резервный провайдер (OpenRouter) — включается только при своём ключе.
+BACKUP_AI_API_KEY_ENV = "BACKUP_AI_API_KEY"
+BACKUP_AI_BASE_URL_ENV = "BACKUP_AI_BASE_URL"
+BACKUP_AI_MODEL_ENV = "BACKUP_AI_MODEL"
+#: Второй резерв (Cohere) — последняя ступень каскада.
+BACKUP2_AI_API_KEY_ENV = "BACKUP2_AI_API_KEY"
+BACKUP2_AI_BASE_URL_ENV = "BACKUP2_AI_BASE_URL"
+BACKUP2_AI_MODEL_ENV = "BACKUP2_AI_MODEL"
+
+
+def _env(name: str) -> str:
+    """Значение переменной окружения без пробелов (нет переменной — пусто)."""
+    return (os.getenv(name) or "").strip()
 
 
 def ai_api_key() -> str:
     """Ключ AI-провайдера из окружения (пусто — разбор недоступен)."""
-    return (os.getenv(AI_API_KEY_ENV) or "").strip()
+    return _env(AI_API_KEY_ENV)
 
 
 def ai_base_url() -> str:
     """Базовый URL API модели (AI_BASE_URL или DEFAULT_AI_BASE_URL)."""
-    return (os.getenv(AI_BASE_URL_ENV) or "").strip() or DEFAULT_AI_BASE_URL
+    return _env(AI_BASE_URL_ENV) or DEFAULT_AI_BASE_URL
 
 
 def ai_model() -> str:
-    """Имя модели для разбора (AI_MODEL или DEFAULT_AI_MODEL)."""
-    return (os.getenv("AI_MODEL") or "").strip() or DEFAULT_AI_MODEL
+    """Имя модели для разбора (AI_MODEL или DEFAULT_AI_MODEL).
+
+    Пустая строка — сигнал «возьми встроенный список моделей»
+    (``DEFAULT_FALLBACK_MODELS`` в ``services.ai_parser``).
+    """
+    return _env("AI_MODEL") or DEFAULT_AI_MODEL
+
+
+def backup_ai_api_key() -> str:
+    """Ключ резервного провайдера OpenRouter (пусто — ступень пропускается)."""
+    return _env(BACKUP_AI_API_KEY_ENV)
+
+
+def backup_ai_base_url() -> str:
+    """Базовый URL резерва OpenRouter (по умолчанию — его публичный API)."""
+    from services.ai_parser import DEFAULT_BACKUP_BASE_URL
+
+    return _env(BACKUP_AI_BASE_URL_ENV) or DEFAULT_BACKUP_BASE_URL
+
+
+def backup_ai_model() -> str:
+    """Модель резерва OpenRouter (по умолчанию — бесплатный пул моделей)."""
+    from services.ai_parser import DEFAULT_BACKUP_MODEL
+
+    return _env(BACKUP_AI_MODEL_ENV) or DEFAULT_BACKUP_MODEL
+
+
+def backup2_ai_api_key() -> str:
+    """Ключ второго резерва Cohere (пусто — ступень пропускается)."""
+    return _env(BACKUP2_AI_API_KEY_ENV)
+
+
+def backup2_ai_base_url() -> str:
+    """Базовый URL резерва Cohere (по умолчанию — compatibility API)."""
+    from services.ai_parser import DEFAULT_BACKUP2_BASE_URL
+
+    return _env(BACKUP2_AI_BASE_URL_ENV) or DEFAULT_BACKUP2_BASE_URL
+
+
+def backup2_ai_model() -> str:
+    """Модель резерва Cohere (по умолчанию — каскад ``command-*`` моделей)."""
+    from services.ai_parser import DEFAULT_BACKUP2_MODELS
+
+    return _env(BACKUP2_AI_MODEL_ENV) or ",".join(DEFAULT_BACKUP2_MODELS)
+
+
+def has_ai_key() -> bool:
+    """Настроен ли хоть один ключ — основной или любой из резервных."""
+    return bool(ai_api_key() or backup_ai_api_key() or backup2_ai_api_key())
 
 
 # --- aiogram ---
@@ -286,6 +348,13 @@ __all__ = [
     "ai_api_key",
     "ai_base_url",
     "ai_model",
+    "backup2_ai_api_key",
+    "backup2_ai_base_url",
+    "backup2_ai_model",
+    "backup_ai_api_key",
+    "backup_ai_base_url",
+    "backup_ai_model",
+    "has_ai_key",
     "dp",
     "get_bot",
     "get_notes_sheet",

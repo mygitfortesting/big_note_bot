@@ -52,6 +52,8 @@ AI_NOTE_PROMPT = (
 )
 AI_ANALYZING = "✨ Analyzing..."
 AI_DRAFT_PROMPT = "✨ <b>AI Draft</b>\n\nCheck the fields and save the note:"
+#: Подпись предпросмотра: какая ступень каскада собрала черновик.
+AI_MODEL_LABEL = "🤖 <i>Model: {model}</i>"
 AI_DRAFT_EMPTY = "⚠️ Could not build a draft. Send another message."
 AI_NO_KEY = (
     "🔑 AI is not configured: <code>AI_API_KEY</code> is missing.\n"
@@ -60,9 +62,8 @@ AI_NO_KEY = (
 AI_FAILED = "⚠️ AI could not parse this message. Please try again."
 #: Модель из AI_MODEL не умеет смотреть картинки — просим Vision-модель.
 AI_NO_VISION = (
-    "🖼 This model cannot read images.\n"
-    "Please set a <b>Vision</b> model in <code>AI_MODEL</code> "
-    "(for example a vision model from OpenRouter), "
+    "🖼 No AI model could read this image.\n"
+    "Please set a <b>Vision</b> model in <code>AI_MODEL</code>, "
     "or send the note as text or a link."
 )
 AI_TITLE_PROMPT = (

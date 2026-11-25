@@ -247,6 +247,8 @@ pytest tests -m "not integration" -q
 async-клиент не годится. Сценарии собираются хелпером `_setup_ai`
 (ключ + репозиторий на `FakeSheet` + открытый экран ✨ AI Note), а строки листа
 ищутся через `_row_with_title` по `TITLE`, а не по позиции после сортировки.
+Каскад проверяется на `AiNoteParser(client, "test-model", providers=[...])`
+(хелперы `_stub` — клиент резерва — и `_providers` — ступени OpenRouter/Cohere).
 
 ### Разбор ответа модели
 
@@ -263,21 +265,34 @@ async-клиент не годится. Сценарии собираются х
 | `test_field_headers_follow_current_table_columns` | `field_headers`: только заполняемые колонки, скриншот исключается по позиции. |
 | `test_draft_fields_skip_service_columns` | `draft_fields`: все заполненные поля черновика + SCREEN, без служебных колонок. |
 
+### Каскад провайдеров
+
+| Тест | Проверяемое правило |
+| --- | --- |
+| `test_ai_service_builds_three_step_cascade` | `ai_service()` с тремя ключами: ступени `Google AI Studio ➔ OpenRouter ➔ Cohere`, клиенты — `OpenAI(max_retries=0)` с их base_url; без `AI_MODEL` модели Google — встроенный список, у OpenRouter — `openrouter/free`, у Cohere — `command-*`. |
+| `test_ai_service_skips_backups_without_keys` | Без ключей резервов остаётся только Google; без единого ключа — `RuntimeError` (`has_ai_key`). |
+| `test_text_cascade_google_then_openrouter` | Текст: Google ответил `404` (`RuntimeError` с текстом статуса, как в фейках/обёртках провайдеров) — разбор уходит в OpenRouter, `model_name` = `OpenRouter/openrouter/free`. |
+| `test_text_cascade_falls_back_to_cohere` | Текст: Google `429` и OpenRouter `401` — черновик собирает Cohere с первой `command-*` моделью. |
+| `test_invalid_json_tries_next_model_within_provider` | Невалидный JSON для текста — без падения: явные `fallbacks = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")`, `calls` проходит по `["first-model", *fallbacks]`. |
+| `test_split_models_merges_primary_and_fallbacks` | `split_models`: основная модель + запасные (без потерь), список через `,`/`;`/пробелы, без дублей, только fallback и пусто. |
+| `test_photo_is_sent_to_google_only` | `providers(image)` возвращает только Google AI Studio: резервы фото не видят. |
+| `test_google_vision_models_receive_photo` | Модель без vision отвергла фото — следующая Vision-модель Google читает его, `model_name` — она. |
+
 ### Правила из таблицы и настройки
 
 | Тест | Проверяемое правило |
 | --- | --- |
 | `test_get_ai_prompt_reads_service_row` | `get_ai_prompt`: строка `AI_PROMT` по TITLE/SOURCE, текст из DESCRIPTION (иначе — пусто). |
-| `test_without_key_main_menu_still_works` | «✨ AI Note» есть в главном меню; без ключа бот работает, базовый URL — `https://openrouter.ai`, модель — `openrouter/free`. |
-| `test_ai_client_returns_sync_client` | `ai_client()` берёт синхронный `openai.OpenAI` (не `AsyncOpenAI`) и передаёт ему ключ и `AI_BASE_URL`: `parse` не получает корутину. |
+| `test_without_key_main_menu_still_works` | «✨ AI Note» есть в главном меню; без ключей бот работает, основная ступень — `https://generativelanguage.googleapis.com/v1beta/openai/` с пустой `AI_MODEL`, резервы — OpenRouter (`openrouter/free`) и Cohere (`command-*`); `has_ai_key()` — False. |
+| `test_ai_client_returns_sync_client` | `ai_client()` берёт синхронный `openai.OpenAI` (не `AsyncOpenAI`) и передаёт ключ, `AI_BASE_URL`, `max_retries=0` и таймаут: `parse` не получает корутину, а повторы делает каскад. |
 | `test_ai_client_requires_key` | Без `AI_API_KEY` клиент не создаётся — `RuntimeError`. |
 
 ### Сценарий
 
 | Тест | Проверяемое правило |
 | --- | --- |
-| `test_ai_note_without_key_explains_setup` | Без `AI_API_KEY` ✨ AI Note показывает понятное сообщение, состояние не ставится. |
-| `test_ai_note_entry_points_share_scenario` | «/ai_note» и «✨ AI Note» — один хендлер `start_ai_note`: одинаковый экран и состояние с ключом и без него. |
+| `test_ai_note_without_key_explains_setup` | Без `AI_API_KEY` и резервов (`has_ai_key` подменён) ✨ AI Note показывает понятное сообщение, состояние не ставится — реальные ключи из `.env` не мешают. |
+| `test_ai_note_entry_points_share_scenario` | «/ai_note» и «✨ AI Note» — один хендлер `start_ai_note`: одинаковый экран и состояние для ключа Google, **только резервного** `BACKUP_AI_API_KEY` и без ключей вовсе (`.env` изолирован, `has_ai_key` следует параметру). |
 | `test_ai_note_draft_from_text_then_save` | Текст → статус анализа → «✨ AI Draft» с кнопками → «✅ Save» пишет поля и открывает карточку; строка ищется по `TITLE`. |
 | `test_ai_note_follows_renamed_and_new_columns` | `DESCRIPTION` ➔ `SUMMARY` и новая `SALARY`: попадают в системный промпт, предпросмотр и соответствующие колонки листа. |
 | `test_ai_note_photo_saves_file_id_into_screen` | Фото разбирается, при сохранении `file_id` самого большого размера попадает в SCREEN. |
@@ -286,7 +301,9 @@ async-клиент не годится. Сценарии собираются х
 | `test_ai_note_new_source_from_draft` | «➕ New source» в черновике добавляет источник и ставит его в SOURCE. |
 | `test_ai_note_edit_title_before_save` | «✏️ Edit title»: свой заголовок виден в предпросмотре и попадает в таблицу. |
 | `test_ai_note_broken_model_answer_is_reported` | Модель ответила без JSON — пользователь видит AI_FAILED, лист не тронут. |
-| `test_ai_note_photo_on_text_model_hints_vision` | Фото и модель без vision — подсказка указать Vision-модель в `AI_MODEL`, лист не тронут. |
+| `test_ai_note_photo_on_text_model_hints_vision` | Фото и все модели без vision — подсказка указать Vision-модель в `AI_MODEL`, лист не тронут. |
+| `test_ai_note_draft_shows_model_caption` | В предпросмотре черновика есть `🤖 <i>Model: Google AI Studio/test-model</i>` после полей. |
+| `test_ai_note_link_draft_without_model_hides_caption` | Ссылка-заглушка (никто не вернул JSON) — подписи модели в предпросмотре нет. |
 
 ---
 
