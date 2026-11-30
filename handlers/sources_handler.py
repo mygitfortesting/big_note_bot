@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 from aiogram import F, Router, types
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 
 from handlers.notes_common import (
@@ -114,6 +116,29 @@ async def _saved_source(
     return str(sources[index]), count
 
 
+async def _page_source(
+    callback: types.CallbackQuery,
+    state: FSMContext,
+    repo: NoteRepository,
+    index: int,
+) -> str | None:
+    """Источник для переключения страницы: из FSM, а при пустом FSM — из таблицы."""
+    data = await state.get_data()
+    sources = data.get("source_list") or []
+    if 0 <= index < len(sources):
+        return str(sources[index])
+    try:
+        fresh = list(await asyncio.to_thread(repo.list_sources))
+    except Exception as e:
+        await send_error_message(callback, e)
+        return None
+    if not 0 <= index < len(fresh):
+        await alert(callback, buttons.SOURCE_LOST)
+        return None
+    await state.update_data(source_list=fresh)
+    return fresh[index]
+
+
 async def _resolve_saved_source(
     callback: types.CallbackQuery, state: FSMContext, prefix: str
 ) -> tuple[int, str, int] | None:
@@ -214,6 +239,8 @@ async def show_source_screen(
     state: FSMContext | None,
     repo: NoteRepository,
     source: str,
+    page: int = 0,
+    edit: bool = False,
 ) -> None:
     """
     Единый экран источника: заметки номерами и все действия над источником.
@@ -222,6 +249,10 @@ async def show_source_screen(
     заметки и возврат после переименования — без промежуточных списков.
     Актуальный список источников перечитывается здесь: FSM может быть пустым
     после рестарта или поиска, а в callback_data едет только номер.
+
+    Список заметок листается страницами по ``keyboards.PAGE_SIZE``: в тексте
+    и на кнопках — сквозные номера текущей страницы (41..48 на второй).
+    ``edit`` перерисовывает текущее сообщение вместо отправки нового.
     """
     try:
         sources = list(await asyncio.to_thread(repo.list_sources))
@@ -236,12 +267,49 @@ async def show_source_screen(
     if index is None:
         await show_main_menu(event, buttons.SOURCE_LOST, keyboards.back_to_main())
         return
+    page_notes, start, page = keyboards.page_slice(notes, page)
     note_ids = [note.note_id for note in notes]
-    await show_main_menu(
+    await _render(
         event,
-        _source_screen_text(source, notes, headers),
-        keyboards.source_actions(index, note_ids, source),
+        _source_screen_text(source, page_notes, headers, start),
+        keyboards.source_actions(index, note_ids, source, page, len(notes)),
+        edit=edit,
     )
+
+
+async def _render(
+    event: types.Message | types.CallbackQuery,
+    text: str,
+    markup,
+    edit: bool = False,
+) -> None:
+    """Перерисовывает сообщение кнопки (``edit``) или отправляет новое.
+
+    Переключение страницы должно менять то же сообщение, поэтому правим его
+    через ``edit_text`` с явным ``parse_mode="HTML"``. Отдельное сообщение
+    отправляем только тогда, когда Telegram отказался править текущее
+    (``TelegramBadRequest``: текст не изменился, сообщение старше 48 часов,
+    слишком длинный текст и т.п.) — иначе пользователь видел бы дубли.
+    """
+    message = _callback_message(event) if edit else None
+    if message is not None:
+        try:
+            await message.edit_text(text, reply_markup=markup, parse_mode="HTML")
+            return
+        except TelegramBadRequest as e:
+            logger.debug("Could not edit message: %s", e)
+    await send_parts(event, text, markup)
+
+
+def _callback_message(event: types.Message | types.CallbackQuery) -> Any:
+    """Сообщение кнопки (None у обычного сообщения).
+
+    Читается через ``getattr``: у двойников в тестах это обычный объект,
+    а не pydantic-модель aiogram, поэтому ``isinstance`` не годится.
+    """
+    if not hasattr(event, "message"):
+        return None
+    return getattr(event, "message", None)
 
 
 def _index_in(sources: list[str], source: str) -> int | None:
@@ -253,14 +321,20 @@ def _index_in(sources: list[str], source: str) -> int | None:
     return None
 
 
-def _source_screen_text(source: str, notes: list[Note], headers: list[str]) -> str:
-    """Заголовок источника, нумерованный список заметок и «Choose an action»."""
+def _source_screen_text(
+    source: str, notes: list[Note], headers: list[str], start: int = 1
+) -> str:
+    """Заголовок источника, нумерованный список заметок и «Choose an action».
+
+    ``start`` — сквозной номер первой заметки страницы (на второй странице
+    список начинается с 41), поэтому нумерация совпадает с кнопками.
+    """
     head = buttons.SOURCE_MANAGE_PROMPT.format(source=escape_html(source))
     if not notes:
         return with_min_width(head)
     lines = [
         f"{position}. <code>{escape_html(note_title(note, headers))}</code>"
-        for position, note in enumerate(notes, start=1)
+        for position, note in enumerate(notes, start=start)
     ]
     return with_min_width(head + "\n" + "\n".join(lines))
 
@@ -308,8 +382,10 @@ async def _send_all_notes(
     repo: NoteRepository,
     index: int,
     source: str,
+    page: int = 0,
+    edit: bool = False,
 ) -> None:
-    """Все заметки источника с полным содержанием (одним или частями)."""
+    """Заметки источника с полным содержанием постранично (по 40 штук)."""
     notes = await asyncio.to_thread(repo.list_by_source, source)
     if not notes:
         await show_main_menu(
@@ -318,12 +394,13 @@ async def _send_all_notes(
             keyboards.source_notes_back(index),
         )
         return
-    cards = await asyncio.to_thread(_notes_digest, repo, notes)
-    text = notes_digest_text(source, len(notes), cards)
+    page_notes, start, page = keyboards.page_slice(notes, page)
+    cards = await asyncio.to_thread(_notes_digest, repo, page_notes)
+    text = notes_digest_text(source, len(notes), cards, start=start)
     markup = keyboards.source_notes_back(
-        index, [note.note_id for note in notes], source
+        index, [note.note_id for note in notes], source, page, len(notes)
     )
-    await send_parts(event, text, markup)
+    await _render(event, text, markup, edit=edit)
 
 
 @sources_router.callback_query(F.data.startswith(f"{Cb.SRC_ALL_NOTES}:"))
@@ -339,6 +416,29 @@ async def cb_source_all_notes(callback: types.CallbackQuery, state: FSMContext) 
         return
     try:
         await _send_all_notes(callback, repo, index, source)
+    except Exception as e:
+        await send_error_message(callback, e)
+
+
+@sources_router.callback_query(F.data.startswith(f"{Cb.SRC_PAGE}:"))
+async def cb_source_page(callback: types.CallbackQuery, state: FSMContext) -> None:
+    """«◀️ 1–40» / «41–48 ▶️»: соседняя страница того же экрана источника."""
+    await ack_callback(callback)
+    parsed = Cb.parse_source_page(callback.data or "", Cb.SRC_PAGE)
+    if parsed is None:
+        return
+    index, page, mode = parsed
+    repo = repo_of(callback)
+    if repo is None:
+        return
+    source = await _page_source(callback, state, repo, index)
+    if source is None:
+        return
+    try:
+        if mode == "a":
+            await _send_all_notes(callback, repo, index, source, page, edit=True)
+        else:
+            await show_source_screen(callback, state, repo, source, page, edit=True)
     except Exception as e:
         await send_error_message(callback, e)
 

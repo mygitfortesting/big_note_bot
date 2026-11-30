@@ -66,6 +66,8 @@ class Cb:
     SRC_NEW_NOTE = "src_new_note"
     #: «📖 Show all notes»: все заметки источника с полным содержанием.
     SRC_ALL_NOTES = "src_all"
+    #: Страница списка заметок источника (``src_page:<index>:<page>``).
+    SRC_PAGE = "src_page"
 
     # --- Мастер заполнения новой заметки ---
     #: «⏭ Next» — следующая колонка мастера (``wiz_next:<note_id>``).
@@ -189,12 +191,33 @@ class Cb:
         return cls._join(cls.SRC_ALL_NOTES, index)
 
     @classmethod
+    def src_page(cls, index: int, page: int, mode: str = "m") -> str:
+        """Страница ``page`` (0-based) списка заметок источника ``index``.
+
+        ``mode`` — какой экран перерисовывать: ``m`` — экран источника,
+        ``a`` — «📖 Show all notes» с полным содержимым заметок.
+        """
+        return cls._join(cls.SRC_PAGE, index, page, mode)
+
+    @classmethod
     def parse_source_index(cls, data: str, prefix: str) -> int | None:
         """Номер источника (0-based) из callback ``prefix:<index>``."""
         parts = cls._split(data, prefix)
         if not parts or not parts[0].isdigit():
             return None
         return int(parts[0])
+
+    @classmethod
+    def parse_source_page(cls, data: str, prefix: str) -> tuple[int, int, str] | None:
+        """(источник, страница, режим) из ``prefix:<index>:<page>:<mode>``."""
+        parts = cls._split(data, prefix)
+        if not parts or len(parts) < 2:
+            return None
+        index_raw, page_raw = parts[0], parts[1]
+        if not index_raw.isdigit() or not page_raw.isdigit():
+            return None
+        mode = parts[2] if len(parts) > 2 and parts[2] else "m"
+        return int(index_raw), int(page_raw), mode
 
     # --- ✨ AI Note ---
 

@@ -10,8 +10,10 @@ from services.sheets import (
     ID_HEADER,
     SOURCE_HEADER,
     TITLE_HEADER,
+    Note,
     NoteRepository,
     column_letter,
+    note_sort_key,
     pad_row,
 )
 from tests.factories import note_row, repo_for, reset_sheet_cache, rows_by_header
@@ -139,6 +141,48 @@ def test_list_by_source_sorted_by_title() -> None:
     assert titles == ["apple", "Zebra"]
 
 
+def test_list_notes_sorted_by_source_then_title() -> None:
+    """Все заметки: сначала SOURCE, внутри — TITLE, без учёта регистра."""
+    rows = [
+        note_row("1", "YouTube", "apple"),
+        note_row("2", "blog", "Zebra"),
+        note_row("3", "Blog", "apple"),
+        note_row("4", "Blog", "banana"),
+        note_row("5", "article", "mango"),
+    ]
+    repo, _ = repo_for(rows)
+
+    order = [(note.source, note.title) for note in repo.list_notes()]
+
+    assert order == [
+        ("article", "mango"),
+        ("Blog", "apple"),
+        ("Blog", "banana"),
+        ("blog", "Zebra"),
+        ("YouTube", "apple"),
+    ]
+
+
+def test_note_sort_key_ignores_case_and_spaces() -> None:
+    """Ключ порядка — ((source, title)) без регистра и лишних пробелов."""
+    row = note_row("1", "  Blog ", "  Hello  ")
+    note = Note(2, row)
+
+    assert note_sort_key(note) == ("blog", "hello")
+
+
+def test_find_by_title_follows_source_title_order() -> None:
+    """Совпадения поиска тоже упорядочены по SOURCE, затем TITLE."""
+    rows = [
+        note_row("1", "YouTube", "tea"),
+        note_row("2", "Blog", "tea"),
+        note_row("3", "Blog", "coffee"),
+    ]
+    repo, _ = repo_for(rows)
+
+    assert [note.note_id for note in repo.find_by_title("e")] == ["3", "2", "1"]
+
+
 def test_list_by_source_is_case_insensitive() -> None:
     """Регистр имени источника не мешает выборке."""
     repo, _ = repo_for([note_row("1", "Instagram", "x")])
@@ -211,8 +255,10 @@ def test_manual_rows_batch_update_writes_all_ids() -> None:
     notes = repo.list_notes()
 
     assert len(notes) == 2
-    assert sheet.rows[1][0] == notes[0].note_id
-    assert sheet.rows[2][0] == notes[1].note_id
+    # Список отсортирован по TITLE, поэтому ID сопоставляем по заголовку.
+    ids = {(note.source, note.title): note.note_id for note in notes}
+    assert sheet.rows[1][0] == ids[("Blog", "First")]
+    assert sheet.rows[2][0] == ids[("Blog", "Second")]
 
 
 def test_ensure_missing_ids_handles_batch_update_error() -> None:

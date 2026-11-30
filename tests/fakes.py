@@ -205,6 +205,14 @@ class FakeMessage:
         self.from_user = FakeUser(user_id)
         self.sent: list[dict[str, Any]] = []
         self.bot = FakeBot()
+        self.edited: list[dict[str, Any]] = []
+
+    async def edit_text(
+        self, text: str, reply_markup: Any = None, **kwargs: Any
+    ) -> "FakeMessage":
+        """Перерисовка сообщения кнопкой: запоминается отдельно от ``sent``."""
+        self.edited.append({"text": text, "reply_markup": reply_markup, "kind": "edit"})
+        return self
 
     async def answer(
         self, text: str, reply_markup: Any = None, **kwargs: Any

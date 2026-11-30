@@ -152,16 +152,21 @@ def note_card_text(
 NOTE_SEPARATOR = "\n━━━━━━━━━━\n"
 
 
-def notes_digest_text(source: str, count: int, cards: Sequence[str]) -> str:
+def notes_digest_text(
+    source: str, count: int, cards: Sequence[str], start: int = 1
+) -> str:
     """
     Полный текст всех заметок источника.
 
     ``cards`` — уже готовые карточки (только заполненные поля, без ID/SCREEN
     и без пустых распорок) в порядке вывода; они разделяются видимой чертой,
-    перед каждой карточкой — её порядковый номер.
+    перед каждой карточкой — её порядковый номер. ``start`` — сквозной номер
+    первой карточки: на второй странице список начинается с 41.
     """
     head = f"📂 <b>{escape_html(source)}</b> — {count} note(s):"
     if not cards:
         return with_min_width(head)
-    numbered = [f"<b>{index}.</b>\n{card}" for index, card in enumerate(cards, start=1)]
+    numbered = [
+        f"<b>{index}.</b>\n{card}" for index, card in enumerate(cards, start=start)
+    ]
     return head + NOTE_SEPARATOR + NOTE_SEPARATOR.join(numbered)

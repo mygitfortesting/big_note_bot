@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable, Sequence
+from typing import Iterable, Sequence, TypeVar
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -329,15 +329,24 @@ def sources_manage(count: int) -> InlineKeyboardMarkup:
 
 
 def source_actions(
-    index: int, note_ids: Sequence[str] = (), source: str = ""
+    index: int,
+    note_ids: Sequence[str] = (),
+    source: str = "",
+    page: int = 0,
+    total: int | None = None,
 ) -> InlineKeyboardMarkup:
     """
     Экран источника: сразу заметки номерами и действия над источником.
 
     Кнопки-номера открывают карточку заметки (в callback_data — её ID),
+    при нескольких страницах сразу под номерами — ряд переключения страниц,
     дальше — добавление заметки, правка/удаление источника и навигация.
+    ``total`` — сколько всего заметок источника (по умолчанию — длина списка).
     """
-    rows = _note_number_rows(note_ids, source)
+    if total is None:
+        total = len(note_ids)
+    rows = _note_number_rows(note_ids, source, page)
+    rows.extend(_page_rows(index, page, total, "m"))
     rows.append([source_all_notes_button(index), source_add_note_button(index)])
     rows.append([source_rename_button(index), source_delete_button(index)])
     rows.append([back_to_sources_button(), to_main_row()])
@@ -345,15 +354,23 @@ def source_actions(
 
 
 def source_notes_back(
-    index: int, note_ids: Sequence[str] = (), source: str = ""
+    index: int,
+    note_ids: Sequence[str] = (),
+    source: str = "",
+    page: int = 0,
+    total: int | None = None,
 ) -> InlineKeyboardMarkup:
     """
     Полный список заметок источника: карточки пронумерованы, номера — кнопки.
 
-    Кнопки-номера 1..N открывают карточку конкретной заметки, внизу —
-    возврат на экран источника и главное меню.
+    Кнопки-номера ``start..end`` текущей страницы открывают карточку
+    конкретной заметки, ряд переключения страниц идёт сразу под номерами,
+    внизу — возврат на экран источника и главное меню.
     """
-    rows = _note_number_rows(note_ids, source)
+    if total is None:
+        total = len(note_ids)
+    rows = _note_number_rows(note_ids, source, page)
+    rows.extend(_page_rows(index, page, total, "a"))
     rows.append([source_back_to_manage_button(index), to_main_row()])
     return _markup(rows)
 
@@ -372,15 +389,85 @@ def source_delete_confirm(index: int) -> InlineKeyboardMarkup:
 NOTE_NUMBER_ROW = 5
 
 
+def page_count(count: int) -> int:
+    """Сколько страниц по ``PAGE_SIZE`` заметок нужно для ``count`` заметок."""
+    return max(1, -(-max(count, 0) // PAGE_SIZE))
+
+
+def page_bounds(page: int, count: int) -> tuple[int, int, int]:
+    """
+    Границы страницы: ``(page, start, end)`` со сквозной нумерацией.
+
+    ``page`` — номер страницы (0-based), ``count`` — сколько всего заметок,
+    ``start`` / ``end`` — номера первой и последней заметки страницы (1-based).
+    Страница за пределами списка прижимается к последней существующей.
+    """
+    pages = page_count(count)
+    page = min(max(page, 0), pages - 1)
+    start = page * PAGE_SIZE + 1
+    end = min(start + PAGE_SIZE - 1, count)
+    return page, start, end
+
+
+_ItemT = TypeVar("_ItemT")
+
+
+def page_slice(items: Sequence[_ItemT], page: int) -> tuple[list[_ItemT], int, int]:
+    """``(items страницы, start, page)``: срез страницы, её сквозной старт, номер.
+
+    Тип элементов сохраняется (``str`` для ID, ``Note`` для заметок), поэтому
+    одна и та же страничная логика годится и с клавиатурами, и с текстом.
+    """
+    page, start, _ = page_bounds(page, len(items))
+    return list(items[start - 1 : start - 1 + PAGE_SIZE]), start, page
+
+
 def _note_number_rows(
-    note_ids: Sequence[str], source: str
+    note_ids: Sequence[str], source: str, page: int = 0
 ) -> list[list[InlineKeyboardButton]]:
-    """Ряды кнопок-номеров 1..N: в тексте номер, в callback_data — ID."""
+    """
+    Ряды кнопок-номеров текущей страницы: номер в тексте, ID — в callback_data.
+
+    Номера сквозные (на второй странице это 41..80), поэтому кнопка
+    указывает на реальную заметку, а не на позицию внутри страницы.
+    """
+    page_ids, start, _ = page_slice(note_ids, page)
     numbers = [
         _numbered_note_button(position, note_id, source)
-        for position, note_id in enumerate(note_ids[:PAGE_SIZE], start=1)
+        for position, note_id in enumerate(page_ids, start=start)
     ]
     return _rows(numbers, NOTE_NUMBER_ROW)
+
+
+def _page_rows(
+    index: int, page: int, total: int, mode: str = "m"
+) -> list[list[InlineKeyboardButton]]:
+    """
+    Ряд переключения страниц: «◀️ 1–40» и «41–48 ▶️».
+
+    Показывается только когда страниц больше одной. ``total`` — сколько всего
+    заметок: правая граница следующей страницы обрезается по нему
+    (``min(total, ...)``), чтобы на кнопке был реальный конец диапазона
+    (48 заметок -> «41–48 ▶️», а не «41–80 ▶️»).
+    ``mode`` переносится в callback, чтобы страница открылась тем же экраном.
+    """
+    pages = page_count(total)
+    if pages <= 1:
+        return []
+    page = min(max(page, 0), pages - 1)
+    row: list[InlineKeyboardButton] = []
+    if page > 0:
+        prev_start, prev_end = page_bounds(page - 1, total)[1:]
+        row.append(
+            _button(f"◀️ {prev_start}–{prev_end}", Cb.src_page(index, page - 1, mode))
+        )
+    if page < pages - 1:
+        next_start = (page + 1) * PAGE_SIZE + 1
+        next_end = min(total, (page + 2) * PAGE_SIZE)
+        row.append(
+            _button(f"{next_start}–{next_end} ▶️", Cb.src_page(index, page + 1, mode))
+        )
+    return [row] if row else []
 
 
 def _numbered_note_button(
@@ -560,6 +647,9 @@ __all__ = [
     "note_source_back_button",
     "note_view_back_button",
     "note_wizard_step",
+    "page_bounds",
+    "page_count",
+    "page_slice",
     "photo_cancel",
     "search_not_found",
     "search_results",

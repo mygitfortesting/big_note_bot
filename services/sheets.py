@@ -393,6 +393,15 @@ def title_column_index(headers: list[str]) -> int:
     return _index_of(headers, TITLE_HEADER) or 3
 
 
+def note_sort_key(note: Note) -> tuple[str, str]:
+    """
+    Ключ порядка заметок: ``(SOURCE, TITLE)`` без регистра и пробелов.
+
+    Сначала группирует заметки по источнику, внутри источника — по TITLE.
+    """
+    return ((note.source or "").strip().lower(), (note.title or "").strip().lower())
+
+
 def comment_column_index(headers: list[str]) -> int | None:
     """Номер колонки COMMENT или None, если её нет в шапке."""
     return _index_of(headers, COMMENT_HEADER)
@@ -484,6 +493,16 @@ class Note:
         """Значение служебной колонки ID."""
         return cell(self.values, 0).strip()
 
+    @property
+    def source(self) -> str:
+        """Значение колонки SOURCE (вторая колонка шапки)."""
+        return cell(self.values, 1)
+
+    @property
+    def title(self) -> str:
+        """Значение колонки TITLE (третья колонка шапки)."""
+        return cell(self.values, 2)
+
     def value(self, col_index: int) -> str:
         """Значение колонки по номеру Sheets (1-based)."""
         return cell(self.values, col_index - 1)
@@ -540,8 +559,10 @@ class NoteRepository(_SheetBound):
         return [seen[key] for key in sorted(seen)]
 
     def list_notes(self) -> list[Note]:
-        """Все заметки листа (с ID и TITLE), порядок — как в таблице."""
-        return self._all_notes()[0]
+        """Все заметки листа (с ID и TITLE), по SOURCE -> TITLE без регистра."""
+        notes = list(self._all_notes()[0])
+        notes.sort(key=note_sort_key)
+        return notes
 
     def _all_notes(self, force: bool = False) -> tuple[list[Note], list[str]]:
         """
@@ -602,20 +623,18 @@ class NoteRepository(_SheetBound):
             invalidate_cache(self._user_id)
 
     def list_by_source(self, source: str) -> list[Note]:
-        """Заметки одного источника, отсортированные по TITLE без регистра."""
+        """Заметки источника: по SOURCE (без регистра), внутри — по TITLE."""
         wanted = (source or "").strip().lower()
         all_notes, headers = self._all_notes()
         if not headers:
             return []
         source_col = source_column_index(headers)
-        title_col = title_column_index(headers)
         notes = [
             note
             for note in all_notes
-            if note.value(source_col).strip().lower() == wanted
-            and note.value(title_col).strip()
+            if note.value(source_col).strip().lower() == wanted and note.title.strip()
         ]
-        notes.sort(key=lambda note: note.value(title_col).strip().lower())
+        notes.sort(key=note_sort_key)
         return notes
 
     def find_by_title(self, query: str) -> list[Note]:
@@ -624,7 +643,8 @@ class NoteRepository(_SheetBound):
 
         Сравнение без учёта регистра и лишних пробелов. Если есть хотя бы
         одно точное совпадение — возвращаются только они, иначе — все
-        заметки, где запрос входит в TITLE как подстрока.
+        заметки, где запрос входит в TITLE как подстрока. Порядок — как у
+        списков: SOURCE -> TITLE без учёта регистра.
         """
         wanted = (query or "").strip().lower()
         if not wanted:
@@ -643,7 +663,9 @@ class NoteRepository(_SheetBound):
                 exact.append(note)
             elif wanted in title:
                 partial.append(note)
-        return exact or partial
+        found = exact or partial
+        found.sort(key=note_sort_key)
+        return found
 
     def get_ai_prompt(self) -> str:
         """
@@ -1185,6 +1207,7 @@ __all__ = [
     "invalidate_cache",
     "is_empty",
     "normalize_headers",
+    "note_sort_key",
     "pad_row",
     "screen_column_index",
     "screen_slot_index",

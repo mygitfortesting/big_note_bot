@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
 from handlers import sources_handler, wizard_handler
 from handlers.notes_common import NoteStates
-from services import buttons
+from services import buttons, keyboards
 from services.callback import Cb
 from services.sheets import (
     SCREEN_HEADER,
@@ -413,6 +414,151 @@ def test_sources_menu_rename_flow(use_repo: UseRepo) -> None:
     assert "<b>Podcast</b>" in screen_text
     assert "Choose an action:" in screen_text
     assert state.data["source_list"] == ["Podcast"] and state.state is None
+
+
+# --- Постраничный список заметок источника (PAGE_SIZE = 40) ---
+
+
+def _many_notes(count: int, source: str = "Blog") -> list[list[str]]:
+    """``count`` заметок источника с ID ``n1..nN`` и заголовками по алфавиту."""
+    return [
+        note_row(f"n{index}", source, f"Note {index:02d}")
+        for index in range(1, count + 1)
+    ]
+
+
+def _open_notes_page(use_repo: UseRepo, count: int) -> tuple[FakeState, dict[str, Any]]:
+    """Источник с ``count`` заметками, открытый из «🗂 Sources» (первая страница)."""
+    repo, _ = repo_for(_many_notes(count))
+    use_repo(repo)
+    state = FakeState()
+    asyncio.run(sources_handler.cb_manage_sources(callback(Cb.MENU_SOURCES), state))
+    open_callback = callback(Cb.src_manage(0))
+    asyncio.run(sources_handler.cb_source_manage(open_callback, state))
+    return state, open_callback.message.sent[-1]
+
+
+def _text_buttons(markup: Any) -> tuple[list[str], list[str]]:
+    """Тексты и callback_data кнопок клавиатуры (в порядке показа)."""
+    keyboard = flat(markup)
+    return [str(b.text) for b in keyboard], [str(b.callback_data) for b in keyboard]
+
+
+def test_source_screen_pages_48_notes(use_repo: UseRepo) -> None:
+    """48 заметок: первая страница 1..40, вторая — 41..48 с переходом и назад."""
+    state, first = _open_notes_page(use_repo, 48)
+
+    text = first["text"]
+    assert "1. <code>Note 01</code>" in text
+    assert "40. <code>Note 40</code>" in text
+    assert "41. " not in text
+    texts, datas = _text_buttons(first["reply_markup"])
+    numbers = [str(number) for number in range(1, 41)]
+    assert texts[:40] == numbers
+    assert "41" not in texts
+    assert texts[40] == "41–48 ▶️"
+    assert datas[40] == Cb.src_page(0, 1, "m")
+    assert "◀️" not in "".join(texts)
+
+    # Страницы сохраняются в FSM: переход по кнопке ведёт на реальные заметки.
+    assert state.data["source_list"] == ["Blog"]
+    next_callback = callback(datas[40])
+    asyncio.run(sources_handler.cb_source_page(next_callback, state))
+
+    # Переход перерисовывает сообщение, а не шлёт новое.
+    assert next_callback.message.sent == []  # type: ignore[attr-defined]
+    second = next_callback.message.edited[-1]  # type: ignore[attr-defined]
+    assert "41. <code>Note 41</code>" in second["text"]
+    assert "48. <code>Note 48</code>" in second["text"]
+    assert "40. " not in second["text"]
+    texts, datas = _text_buttons(second["reply_markup"])
+    assert texts[:8] == [str(number) for number in range(41, 49)]
+    assert texts[8] == "◀️ 1–40"
+    assert datas[8] == Cb.src_page(0, 0, "m")
+    assert Cb.note_view("n41", "Blog") in datas
+    assert Cb.note_view("n1", "Blog") not in datas
+
+    back_callback = callback(datas[8])
+    asyncio.run(sources_handler.cb_source_page(back_callback, state))
+
+    back = back_callback.message.edited[-1]  # type: ignore[attr-defined]
+    assert "1. <code>Note 01</code>" in back["text"]
+    assert "41–48 ▶️" in _text_buttons(back["reply_markup"])[0]
+
+
+def test_single_page_has_no_paging_row(use_repo: UseRepo) -> None:
+    """Ровно 40 заметок — одна страница, ряд переключения не показывается."""
+    _, first = _open_notes_page(use_repo, 40)
+
+    texts, _ = _text_buttons(first["reply_markup"])
+    assert texts[:40] == [str(number) for number in range(1, 41)]
+    assert not [text for text in texts if "▶️" in text or "◀️" in text]
+
+
+def test_show_all_notes_pages(use_repo: UseRepo) -> None:
+    """«📖 Show all notes» тоже постранично: на второй странице 41..48."""
+    state, _ = _open_notes_page(use_repo, 48)
+    all_callback = callback(Cb.src_all_notes(0))
+    asyncio.run(sources_handler.cb_source_all_notes(all_callback, state))
+
+    last_part = all_callback.message.sent[-1]
+    texts, datas = _text_buttons(last_part["reply_markup"])
+    assert texts == [str(number) for number in range(1, 41)] + [
+        "41–48 ▶️",
+        buttons.BACK,
+        buttons.TO_MAIN,
+    ]
+
+    next_callback = callback(datas[40])
+    asyncio.run(sources_handler.cb_source_page(next_callback, state))
+
+    second = next_callback.message.edited[-1]  # type: ignore[attr-defined]
+    assert "48 note(s)" in second["text"]
+    assert "<b>41.</b>" in second["text"] and "<b>48.</b>" in second["text"]
+    assert "<b>40.</b>" not in second["text"]
+    texts, datas = _text_buttons(second["reply_markup"])
+    assert texts[0] == "41" and texts[-3] == "◀️ 1–40"
+    assert Cb.src_manage(0) in datas and Cb.TO_MAIN in datas
+
+
+def test_source_screen_keeps_source_actions_with_pages(use_repo: UseRepo) -> None:
+    """Ряд пагинации не ломает действия: Show all / Add / Edit / Delete / Back."""
+    _, first = _open_notes_page(use_repo, 48)
+
+    texts, datas = _text_buttons(first["reply_markup"])
+    tail = texts[41:]
+    assert tail == [
+        buttons.SHOW_ALL_NOTES,
+        buttons.ADD_NOTE,
+        buttons.RENAME_SOURCE,
+        buttons.DELETE_SOURCE,
+        buttons.BACK,
+        buttons.TO_MAIN,
+    ]
+    assert all(
+        data in datas
+        for data in (
+            Cb.src_all_notes(0),
+            Cb.src_new_note(0),
+            Cb.src_rename(0),
+            Cb.src_del(0),
+            Cb.MENU_SOURCES,
+            Cb.TO_MAIN,
+        )
+    )
+
+
+def test_page_bounds_and_count() -> None:
+    """Границы страниц и их количество по PAGE_SIZE заметок."""
+    assert keyboards.PAGE_SIZE == 40
+    assert keyboards.page_count(0) == 1
+    assert keyboards.page_count(40) == 1
+    assert keyboards.page_count(41) == 2
+    assert keyboards.page_count(85) == 3
+    assert keyboards.page_bounds(0, 48) == (0, 1, 40)
+    assert keyboards.page_bounds(1, 48) == (1, 41, 48)
+    # Страница за пределами списка прижимается к последней.
+    assert keyboards.page_bounds(5, 48) == (1, 41, 48)
 
 
 def test_sources_menu_delete_flow(use_repo: UseRepo) -> None:

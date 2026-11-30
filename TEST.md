@@ -43,6 +43,9 @@ pytest tests -m "not integration" -q
 | --- | --- |
 | `test_list_sources_unique_sorted` | Источники уникальны и отсортированы без учёта регистра. |
 | `test_list_by_source_sorted_by_title` | Заметки источника идут по TITLE без учёта регистра. |
+| `test_list_notes_sorted_by_source_then_title` | Все заметки: сначала SOURCE, внутри — TITLE, без учёта регистра. |
+| `test_note_sort_key_ignores_case_and_spaces` | Ключ порядка — `((source, title))` без регистра и лишних пробелов. |
+| `test_find_by_title_follows_source_title_order` | Совпадения поиска тоже упорядочены по SOURCE, затем TITLE. |
 | `test_list_by_source_is_case_insensitive` | Регистр имени источника не мешает выборке. |
 | `test_list_sources_with_counts` | Счётчик заметок по источникам не плодит дубликатов из-за регистра. |
 
@@ -203,6 +206,16 @@ pytest tests -m "not integration" -q
 | `test_source_with_colon_opens_notes_from_buttons` | Источник `Resepies: Breakfast`: номер из «🗂 Sources» открывает его заметки, кнопка-номер ведёт в карточку с именем источника в callback_data, а `Cb.note_back(note_id)` возвращает в тот же источник без обрезки имени. |
 | `test_notes_list_edit_source_button_starts_rename` | «✏️ Edit source» с единого экрана запускает переименование. |
 | `test_source_actions_add_note_skips_source_choice` | «➕ Add note» пропускает выбор источника и сразу просит TITLE. |
+
+### Постраничный список заметок (`PAGE_SIZE = 40`)
+
+| Тест | Проверяемое правило |
+| --- | --- |
+| `test_source_screen_pages_48_notes` | 48 заметок: первая страница `1..40`, кнопка «41–48 ▶️», переход перерисовывает сообщение (`edit_text`, без новых), вторая страница `41..48` с «◀️ 1–40» и обратно. |
+| `test_single_page_has_no_paging_row` | Ровно 40 заметок — одна страница, ряда переключения нет. |
+| `test_show_all_notes_pages` | «📖 Show all notes» тоже постранично: вторая страница показывает карточки 41..48, возврат к экрану источника и меню на месте. |
+| `test_source_screen_keeps_source_actions_with_pages` | Ряд пагинации не ломает действия: `Show all notes`, `Add note`, `Edit source`, `Delete source`, `Back`, `Main menu`. |
+| `test_page_bounds_and_count` | Границы страниц `1–40`/`41–48`, количество страниц и прижатие номера за пределами списка. |
 
 ### Устаревший индекс
 
