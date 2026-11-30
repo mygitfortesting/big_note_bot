@@ -27,6 +27,7 @@ pytest tests -m "not integration" -q
 | Тест | Проверяемое правило |
 | --- | --- |
 | `test_sort_notes_by_source_then_title` | Лист сортируется по SOURCE, затем по TITLE, без учёта регистра. |
+| `test_sort_notes_ignores_edge_spaces_and_case` | `sort_notes` (как и `list_notes`) ключ — `(source, title)` без регистра и пробелов по краям: физический порядок строк совпадает со списком. |
 | `test_sort_keeps_header_on_top` | Шапка всегда остаётся первой строкой листа. |
 | `test_short_rows_are_padded_to_header_width` | Короткая строка не ломает сортировку и карточку. |
 
@@ -336,8 +337,8 @@ async-клиент не годится. Сценарии собираются х
 | `test_cmd_table_ignores_event_without_user` | Без `from_user` «/table» молча завершается: ни отказа, ни ссылки (через публичный `bot.cmd_table`). |
 | `test_cmd_table_reports_answer_error` | Ошибка отправки ссылки уходит в `send_error_message` (общий хелпер `_start_session`). |
 | `test_back_to_main_clears_state_and_opens_menu` | «🏠 Main menu»: кнопка погашена, FSM сброшен, главное меню открыто. |
-| `test_cmd_refresh_clears_cache_and_rereads` | `/refresh` (общий `sync_notes`) инвалидирует кэш по `user_id` события (`calls == [99]`), сразу перечитывает лист (новая строка видна) и отправляет одно сообщение `buttons.SYNCED`. |
-| `test_cb_sync_invalidates_cache_and_refreshes_notes` | «🔄 Sync» идёт через тот же `sync_notes`: кэш сброшен, свежая заметка читается, отправлено ровно одно сообщение — `buttons.SYNCED`. |
+| `test_cmd_refresh_clears_cache_and_rereads` | `/refresh` (общий `sync_notes`) инвалидирует кэш по `user_id` события (`calls == [99]`), физически сортирует лист (`sort_notes`), перечитывает его (ручная строка с пробелами встала по `(SOURCE, TITLE)`) и отправляет одно сообщение `buttons.SYNCED`. |
+| `test_cb_sync_invalidates_cache_and_refreshes_notes` | «🔄 Sync» идёт через тот же `sync_notes`: кэш сброшен, лист отсортирован, свежая заметка читается, отправлено ровно одно сообщение — `buttons.SYNCED`. |
 | `test_sync_reports_read_error` | Ошибка чтения после сброса кэша показывается пользователю, главное меню всё равно открывается. |
 | `test_serve_health_logs_start_failure` | Падение `run_health_server` в фоновом потоке попадает в лог (`logger.exception`), а не исчезает молча. |
 | `test_start_health_server_runs_target_in_thread` | `_start_health_server` запускает именно `_serve_health` в daemon-потоке. |

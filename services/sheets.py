@@ -393,11 +393,26 @@ def title_column_index(headers: list[str]) -> int:
     return _index_of(headers, TITLE_HEADER) or 3
 
 
+def row_sort_key(
+    row: Sequence[str], source_col: int, title_col: int
+) -> tuple[str, str]:
+    """Единственный ключ порядка: ``(SOURCE, TITLE)`` без регистра и пробелов.
+
+    Колонки приходят по текущей шапке (1-based номера Sheets), поэтому
+    ключ годится и для физической сортировки листа, и для списков
+    (``sort_notes`` / ``_sorted_snapshot`` и ``list_notes`` не разъезжаются).
+    """
+    source = cell(row, source_col - 1).strip().lower()
+    title = cell(row, title_col - 1).strip().lower()
+    return (source, title)
+
+
 def note_sort_key(note: Note) -> tuple[str, str]:
     """
     Ключ порядка заметок: ``(SOURCE, TITLE)`` без регистра и пробелов.
 
     Сначала группирует заметки по источнику, внутри источника — по TITLE.
+    Один и тот же ключ использует и ``list_notes``, и физическая сортировка.
     """
     return ((note.source or "").strip().lower(), (note.title or "").strip().lower())
 
@@ -792,27 +807,32 @@ class NoteRepository(_SheetBound):
     def _sorted_snapshot(
         headers: list[str], values: list[list[str]]
     ) -> list[list[str]]:
-        """Снимок с шапкой и строками, отсортированными по SOURCE -> TITLE."""
+        """Снимок с шапкой и строками, отсортированными по SOURCE -> TITLE.
+
+        Колонки SOURCE/TITLE берутся из текущей шапки, а ключ — общий
+        ``row_sort_key``: тот же, что у ``list_notes``, без учёта регистра
+        и пробелов по краям.
+        """
         width = len(headers)
-        source_col = source_column_index(headers) - 1
-        title_col = title_column_index(headers) - 1
+        source_col = source_column_index(headers)
+        title_col = title_column_index(headers)
         data = [pad_row(row, width) for row in values[1:]]
-
-        def key(row: list[str]) -> tuple[int, str, int, str]:
-            source = cell(row, source_col).strip().lower()
-            title = cell(row, title_col).strip().lower()
-            return (not source, source, not title, title)
-
-        data.sort(key=key)
+        data.sort(key=lambda row: row_sort_key(row, source_col, title_col))
         return [list(headers), *data]
 
     def _persist_sorted(
-        self, headers: list[str], values: list[list[str]]
+        self, headers: list[str], values: list[list[str]], remember: bool = True
     ) -> list[list[str]]:
-        """Сортирует снимок (SOURCE -> TITLE), пишет на лист и сохраняет в кэше."""
+        """Сортирует снимок (SOURCE -> TITLE), пишет на лист и кладёт в кэш.
+
+        ``remember=False`` — кэш только сбрасывается: следующий читатель
+        перечитает лист с сервера (нужно синхронизации после ручных правок).
+        """
         sorted_values = self._sorted_snapshot(headers, values)
         self._write_snapshot(sorted_values)
-        if not _remember_values(self.sheet, sorted_values, self._user_id):
+        if not remember or not _remember_values(
+            self.sheet, sorted_values, self._user_id
+        ):
             invalidate_cache(self._user_id)
         return sorted_values
 
@@ -989,7 +1009,7 @@ class NoteRepository(_SheetBound):
         headers = headers_of(values)
         if not headers or len(values) < 2:
             return
-        self._persist_sorted(headers, values)
+        self._persist_sorted(headers, values, remember)
 
 
 # --- Сервис колонок (шапка листа заметок) ---
@@ -1209,6 +1229,7 @@ __all__ = [
     "normalize_headers",
     "note_sort_key",
     "pad_row",
+    "row_sort_key",
     "screen_column_index",
     "screen_slot_index",
     "source_column_index",

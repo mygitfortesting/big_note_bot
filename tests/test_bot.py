@@ -12,9 +12,9 @@ import bot
 from handlers import ai_note_handler, columns_handler, notes_handler
 from services import buttons, keyboards, sheets
 from services.callback import Cb
-from services.sheets import NoteRepository
+from services.sheets import ID_HEADER, NoteRepository
 from tests.conftest import callback, flat, message
-from tests.factories import note_row, repo_for
+from tests.factories import note_row, repo_for, rows_by_header
 from tests.fakes import FakeMessage, FakeState
 
 #: Фикстура ``use_repo`` из ``tests.conftest``.
@@ -262,19 +262,20 @@ def test_back_to_main_clears_state_and_opens_menu(use_repo: UseRepo) -> None:
 
 def _prepare_sync(
     use_repo: UseRepo, monkeypatch: pytest.MonkeyPatch, user_id: int = 1
-) -> tuple[Any, list[Any]]:
+) -> tuple[NoteRepository, list[Any]]:
     """Репозиторий на FakeSheet и журнал вызовов ``invalidate_cache``.
 
     В таблицу добавлена строка «руками» уже после заполнения кеша:
-    без сброса кеша бот её не видит. ``user_id`` тот же, что у события: иначе
-    снимок прогревается под одним ключом, а сбрасывается под другим.
-    Шпион не подменяет поведение — после записи в журнал вызывает настоящую
-    ``invalidate_cache``.
+    без сброса кеша бот её не видит. Строка вставлена в конец и с лишними
+    пробелами — синхронизация должна ещё и физически отсортировать лист.
+    ``user_id`` тот же, что у события: иначе снимок прогревается под одним
+    ключом, а сбрасывается под другим. Шпион не подменяет поведение — после
+    записи в журнал вызывает настоящую ``invalidate_cache``.
     """
     repo, sheet = repo_for([note_row("1", "Blog", "a")], user_id=user_id)
     use_repo(repo)
     repo.all_values()
-    sheet.rows.append(note_row("2", "Blog", "b"))
+    sheet.rows.append(note_row("2", "  aaa ", "  b  "))
     real_invalidate = sheets.invalidate_cache
     calls: list[Any] = []
 
@@ -283,7 +284,7 @@ def _prepare_sync(
         real_invalidate(user_id)
 
     monkeypatch.setattr(bot, "invalidate_cache", _spy)
-    return repo, calls
+    return (repo, calls)
 
 
 def test_cmd_refresh_clears_cache_and_rereads(
@@ -296,7 +297,9 @@ def test_cmd_refresh_clears_cache_and_rereads(
     asyncio.run(bot.sync_notes(refresh_message, FakeState()))
 
     assert calls == [99]
-    assert [note.note_id for note in repo.list_notes()] == ["1", "2"]
+    assert [note.note_id for note in repo.list_notes()] == ["2", "1"]
+    # Лист физически отсортирован по (SOURCE, TITLE) с учётом ручной правки.
+    assert [row[ID_HEADER] for row in rows_by_header(repo.sheet)] == ["2", "1"]
     assert [sent["text"] for sent in refresh_message.sent] == [buttons.SYNCED]
 
 

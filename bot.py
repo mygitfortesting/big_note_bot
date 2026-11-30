@@ -151,11 +151,13 @@ async def sync_table(
     event: types.Message | types.CallbackQuery, state: FSMContext
 ) -> None:
     """
-    Сбрасывает кэш листа и сразу перечитывает его с сервера.
+    Сбрасывает кэш листа, сортирует его и сразу перечитывает с сервера.
 
     Нужно после ручных правок в Google Sheets: без этого бот живёт на
     снимке из кэша (TTL 300 с) и новая строка видна только через несколько
-    минут. Ошибка чтения не оставляет бота молчащим — уходит в
+    минут. Сортировка (`sort_notes`: SOURCE ➔ TITLE без учёта регистра)
+    приводит в порядок и строки, добавленные или поправленные руками.
+    Ошибка чтения не оставляет бота молчащим — уходит в
     ``send_error_message``, меню всё равно открывается.
     """
     await state.clear()
@@ -167,6 +169,8 @@ async def sync_table(
     user_id = user_id_of(event)
     await asyncio.to_thread(invalidate_cache, user_id)
     try:
+        # Физическая сортировка листа: после неё снимок в кэше уже верный.
+        await asyncio.to_thread(repo.sort_notes)
         # Прогрев: чтение кладёт свежий снимок обратно в кэш.
         await asyncio.to_thread(repo.all_values)
     except Exception as e:

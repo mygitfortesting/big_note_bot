@@ -70,6 +70,42 @@ def test_sort_keeps_header_on_top() -> None:
     assert sheet.rows[0] == NOTES_HEADERS
 
 
+def test_sort_notes_ignores_edge_spaces_and_case() -> None:
+    """Пробелы по краям и регистр SOURCE/TITLE не влияют на порядок строк.
+
+    Физический порядок листа совпадает с `list_notes()`: и тот и другой
+    используют один ключ `(source.lower(), title.lower())`.
+    """
+    rows = [
+        note_row("1", "  youtube  ", "  mango "),
+        note_row("2", " Blog", " Zebra "),
+        note_row("3", "blog ", "  apple"),
+        note_row("4", "Blog", "Banana"),
+        note_row("5", "  article", "  kiwi"),
+    ]
+    repo, sheet = repo_for(rows)
+
+    repo.sort_notes()
+
+    data = rows_by_header(sheet)
+    assert [row[ID_HEADER] for row in data] == ["5", "3", "4", "2", "1"]
+    # Значения не переписываются — только порядок строк.
+    assert [row[SOURCE_HEADER] for row in data] == [
+        "  article",
+        "blog ",
+        "Blog",
+        " Blog",
+        "  youtube  ",
+    ]
+    assert [note.note_id for note in repo.list_notes()] == [
+        "5",
+        "3",
+        "4",
+        "2",
+        "1",
+    ]
+
+
 def test_short_rows_are_padded_to_header_width() -> None:
     """Рваная строка (нет правых ячеек) не ломает карточку и сортировку."""
     repo, sheet = repo_for([["1", "Blog", "Only name"]])
