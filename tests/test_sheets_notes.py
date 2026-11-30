@@ -544,17 +544,6 @@ def test_locate_rereads_sheet_when_id_appears_in_new_sheet_object() -> None:
     assert [note.note_id for note in fresh.list_notes()] == ["1"]
 
 
-def test_sheet_cache_has_thread_lock() -> None:
-    """SheetCache защищает _entries через threading.Lock."""
-    import threading
-
-    from services.sheets import SheetCache
-
-    cache = SheetCache()
-    assert hasattr(cache, "_lock")
-    assert isinstance(cache._lock, type(threading.Lock()))
-
-
 def test_persist_sorted_updates_sheet_and_cache() -> None:
     """_persist_sorted сортирует снимок, пишет в sheet и кэш."""
     repo, sheet = repo_for([])

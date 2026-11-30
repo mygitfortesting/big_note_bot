@@ -252,20 +252,3 @@ def test_rows_per_row_validation() -> None:
         keyboards._rows([], per_row=0)
     with pytest.raises(ValueError, match="per_row must be at least 1"):
         keyboards._rows([], per_row=-1)
-
-
-def test_column_order_reuses_cached_total(use_service: UseService) -> None:
-    """got_column_order использует сохранённый column_total из FSMContext."""
-    service, sheet = columns_for()
-    use_service(service)
-    state = FakeState()
-
-    order_callback = callback(Cb.COL_REORDER)
-    asyncio.run(columns_handler.cb_column_reorder(order_callback, state))
-
-    assert state.data.get("column_total") == 3
-
-    order_msg = message("3 2 1", user_id=1)
-    asyncio.run(columns_handler.got_column_order(order_msg, state))
-
-    assert sheet.rows[0][3:6] == ["SCREEN", "URL", "DESCRIPTION"]

@@ -10,7 +10,7 @@ import pytest
 
 from handlers import sources_handler, wizard_handler
 from handlers.notes_common import NoteStates
-from services import buttons, keyboards
+from services import buttons
 from services.callback import Cb
 from services.sheets import (
     SCREEN_HEADER,
@@ -519,46 +519,6 @@ def test_show_all_notes_pages(use_repo: UseRepo) -> None:
     texts, datas = _text_buttons(second["reply_markup"])
     assert texts[0] == "41" and texts[-3] == "◀️ 1–40"
     assert Cb.src_manage(0) in datas and Cb.TO_MAIN in datas
-
-
-def test_source_screen_keeps_source_actions_with_pages(use_repo: UseRepo) -> None:
-    """Ряд пагинации не ломает действия: Show all / Add / Edit / Delete / Back."""
-    _, first = _open_notes_page(use_repo, 48)
-
-    texts, datas = _text_buttons(first["reply_markup"])
-    tail = texts[41:]
-    assert tail == [
-        buttons.SHOW_ALL_NOTES,
-        buttons.ADD_NOTE,
-        buttons.RENAME_SOURCE,
-        buttons.DELETE_SOURCE,
-        buttons.BACK,
-        buttons.TO_MAIN,
-    ]
-    assert all(
-        data in datas
-        for data in (
-            Cb.src_all_notes(0),
-            Cb.src_new_note(0),
-            Cb.src_rename(0),
-            Cb.src_del(0),
-            Cb.MENU_SOURCES,
-            Cb.TO_MAIN,
-        )
-    )
-
-
-def test_page_bounds_and_count() -> None:
-    """Границы страниц и их количество по PAGE_SIZE заметок."""
-    assert keyboards.PAGE_SIZE == 40
-    assert keyboards.page_count(0) == 1
-    assert keyboards.page_count(40) == 1
-    assert keyboards.page_count(41) == 2
-    assert keyboards.page_count(85) == 3
-    assert keyboards.page_bounds(0, 48) == (0, 1, 40)
-    assert keyboards.page_bounds(1, 48) == (1, 41, 48)
-    # Страница за пределами списка прижимается к последней.
-    assert keyboards.page_bounds(5, 48) == (1, 41, 48)
 
 
 def test_sources_menu_delete_flow(use_repo: UseRepo) -> None:

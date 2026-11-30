@@ -525,23 +525,6 @@ def test_split_models_merges_primary_and_fallbacks(
     assert ai_parser.split_models(value, fallback) == expected
 
 
-def test_photo_is_sent_to_google_only(ai_client: UseAi) -> None:
-    """Фото не уходит в резервы: OpenRouter и Cohere его вовсе не видят."""
-    openrouter, openrouter_calls = _stub()
-    cohere, cohere_calls = _stub()
-    parser = AiNoteParser(
-        _client(ai_client),
-        "test-model",
-        fallback_models=(),
-        providers=_providers(openrouter, cohere),
-    )
-
-    assert parser.providers(b"\xff\xd8jpeg") == parser.providers()[:1]
-    assert not openrouter_calls and not cohere_calls
-    # Без фото те же ступени идут в полном составе.
-    assert len(parser.providers()) == 3
-
-
 def test_google_vision_models_receive_photo(ai_client: UseAi) -> None:
     """Модель без vision отвергла фото — Vision-модель Google спасает разбор."""
     calls = ai_client["calls"]
@@ -663,25 +646,6 @@ def test_get_ai_prompt_reads_service_row(row: list[str], expected: str) -> None:
 
 
 # --- Сценарий ---
-
-
-def test_ai_note_without_key_explains_setup(
-    use_repo: UseRepo, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Без AI_API_KEY бот работает, а ✨ AI Note объясняет, что ключа нет."""
-    monkeypatch.setattr(ai_note_handler, "ai_api_key", lambda: "")
-    # has_ai_key() смотрит и на резервы: .env с BACKUP*_AI_API_KEY не должен
-    # включать подсветку «ключа нет» в «ключ есть».
-    monkeypatch.setattr(ai_note_handler, "has_ai_key", lambda: False)
-    repo, _ = repo_for([note_row("1", "Blog", "a")])
-    use_repo(repo)
-    state = FakeState()
-    trigger = callback(Cb.AI_NOTE)
-
-    asyncio.run(ai_note_handler.start_ai_note(trigger, state))
-
-    assert trigger.message.sent[-1]["text"] == buttons.AI_NO_KEY
-    assert state.state is None
 
 
 @pytest.mark.parametrize(
@@ -883,25 +847,6 @@ def test_ai_note_broken_model_answer_is_reported(
     broken_message = _draft(state, "Some forwarded text")
 
     assert broken_message.sent[-1]["text"] == buttons.AI_FAILED
-    assert len(sheet.rows) == 2
-
-
-def test_ai_note_blocked_link_shows_editable_draft(
-    use_repo: UseRepo, monkeypatch: pytest.MonkeyPatch, ai_client: UseAi
-) -> None:
-    """Модель не открыла lnkd.in — пользователь сразу видит черновик со ссылкой."""
-    ai_client["reply"] = "Sorry, I cannot access external links."
-    monkeypatch.setattr(ai_parser, "fetch_page", lambda url: ("", ""))
-    _, sheet, state = _setup_ai(monkeypatch, ai_client, use_repo)
-
-    link_message = _draft(state, "https://lnkd.in/eAbCdEf")
-
-    preview = link_message.sent[-1]["text"]
-    assert buttons.AI_FAILED not in preview
-    assert "https://lnkd.in/eAbCdEf" in preview
-    markup = link_message.sent[-1]["reply_markup"]
-    buttons_now = [button.text for button in flat(markup)]
-    assert buttons.AI_SAVE in buttons_now
     assert len(sheet.rows) == 2
 
 

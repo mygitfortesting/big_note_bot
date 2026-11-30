@@ -94,7 +94,7 @@ pytest tests -m "not integration" -q
 | `test_create_and_update_reuse_cached_snapshot` | `create`/`update_cell_at` правят кэш без повторного чтения листа. |
 | `test_locate_rereads_sheet_when_cached_snapshot_is_stale` | ID нет в кэше, но есть в листе — `locate`/`get` перечитывают лист и находят заметку. |
 | `test_locate_rereads_sheet_when_id_appears_in_new_sheet_object` | Ключ кэша стабилен: новый объект листа с тем же `title` видит те же данные. |
-| `test_sheet_cache_has_thread_lock` | `SheetCache` защищает записи через `threading.Lock`. |
+
 | `test_persist_sorted_updates_sheet_and_cache` | `_persist_sorted` сортирует снимок, пишет в лист и обновляет кэш. |
 | `test_add_source_updates_cache_without_redundant_reads` | `add_source` делает 1 чтение при пустом кэше и 0 при тёплом. |
 
@@ -214,8 +214,7 @@ pytest tests -m "not integration" -q
 | `test_source_screen_pages_48_notes` | 48 заметок: первая страница `1..40`, кнопка «41–48 ▶️», переход перерисовывает сообщение (`edit_text`, без новых), вторая страница `41..48` с «◀️ 1–40» и обратно. |
 | `test_single_page_has_no_paging_row` | Ровно 40 заметок — одна страница, ряда переключения нет. |
 | `test_show_all_notes_pages` | «📖 Show all notes» тоже постранично: вторая страница показывает карточки 41..48, возврат к экрану источника и меню на месте. |
-| `test_source_screen_keeps_source_actions_with_pages` | Ряд пагинации не ломает действия: `Show all notes`, `Add note`, `Edit source`, `Delete source`, `Back`, `Main menu`. |
-| `test_page_bounds_and_count` | Границы страниц `1–40`/`41–48`, количество страниц и прижатие номера за пределами списка. |
+
 
 ### Устаревший индекс
 
@@ -249,7 +248,7 @@ pytest tests -m "not integration" -q
 | `test_column_states_wrong_type_message` | Не-текстовое сообщение в состояниях `ColumnStates` возвращает подсказку. |
 | `test_delete_protected_column_alert_plain_text` | Alert при удалении защищённой колонки выводится чистым текстом без `&amp;`. |
 | `test_rows_per_row_validation` | `keyboards._rows` выбрасывает `ValueError` при `per_row < 1`. |
-| `test_column_order_reuses_cached_total` | `got_column_order` берёт сохранённый `column_total` из FSMContext. |
+
 
 ---
 
@@ -288,7 +287,7 @@ async-клиент не годится. Сценарии собираются х
 | `test_text_cascade_falls_back_to_cohere` | Текст: Google `429` и OpenRouter `401` — черновик собирает Cohere с первой `command-*` моделью. |
 | `test_invalid_json_tries_next_model_within_provider` | Невалидный JSON для текста — без падения: явные `fallbacks = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")`, `calls` проходит по `["first-model", *fallbacks]`. |
 | `test_split_models_merges_primary_and_fallbacks` | `split_models`: основная модель + запасные (без потерь), список через `,`/`;`/пробелы, без дублей, только fallback и пусто. |
-| `test_photo_is_sent_to_google_only` | `providers(image)` возвращает только Google AI Studio: резервы фото не видят. |
+
 | `test_google_vision_models_receive_photo` | Модель без vision отвергла фото — следующая Vision-модель Google читает его, `model_name` — она. |
 
 ### Правила из таблицы и настройки
@@ -304,7 +303,7 @@ async-клиент не годится. Сценарии собираются х
 
 | Тест | Проверяемое правило |
 | --- | --- |
-| `test_ai_note_without_key_explains_setup` | Без `AI_API_KEY` и резервов (`has_ai_key` подменён) ✨ AI Note показывает понятное сообщение, состояние не ставится — реальные ключи из `.env` не мешают. |
+
 | `test_ai_note_entry_points_share_scenario` | «/ai_note» и «✨ AI Note» — один хендлер `start_ai_note`: одинаковый экран и состояние для ключа Google, **только резервного** `BACKUP_AI_API_KEY` и без ключей вовсе (`.env` изолирован, `has_ai_key` следует параметру). |
 | `test_ai_note_draft_from_text_then_save` | Текст → статус анализа → «✨ AI Draft» с кнопками → «✅ Save» пишет поля и открывает карточку; строка ищется по `TITLE`. |
 | `test_ai_note_follows_renamed_and_new_columns` | `DESCRIPTION` ➔ `SUMMARY` и новая `SALARY`: попадают в системный промпт, предпросмотр и соответствующие колонки листа. |
