@@ -279,6 +279,21 @@ async-клиент не годится. Сценарии собираются х
 | `test_field_headers_follow_current_table_columns` | `field_headers`: только заполняемые колонки, скриншот исключается по позиции. |
 | `test_draft_fields_skip_service_columns` | `draft_fields`: все заполненные поля черновика + SCREEN, без служебных колонок. |
 
+### SSRF-защита ссылок (`fetch_page`)
+
+| Тест | Проверяемое правило |
+| --- | --- |
+| `test_fetch_page_blocks_unsafe_urls` | `_is_safe_public_url` и `fetch_page` отвергают `127.0.0.1`, `localhost`, `169.254.169.254`, `10.0.0.1`, `file://`, `ftp://` и URL без host; `requests.get` при этом не вызывается (`blocked_requests == []`). |
+| `test_is_safe_public_url_fails_on_dns_error` | `socket.gaierror` при резолве — адрес считается небезопасным (`False`). |
+| `test_fetch_page_blocks_redirect_to_private_ip` | Редирект на `169.254.169.254` блокируется: запрос идёт с `allow_redirects=False`, второго запроса нет. |
+
+### Бюджет каскада (`CASCADE_TIMEOUT`)
+
+| Тест | Проверяемое правило |
+| --- | --- |
+| `test_parse_stops_on_exhausted_cascade_budget` | При исчерпании `CASCADE_TIMEOUT` оставшиеся модели не пробуются, а `timeout` запроса урезан до `min(MODEL_TIMEOUT, remaining)`. |
+| `test_parse_passes_model_timeout_by_default` | При свежем бюджете запрос ограничен `MODEL_TIMEOUT`. |
+
 ### Каскад провайдеров
 
 | Тест | Проверяемое правило |

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import socket
 from types import SimpleNamespace
 from typing import Any
 
@@ -26,7 +28,9 @@ from config import (
 )
 from handlers import ai_note_handler
 from services import ai_parser, buttons, keyboards
-from services.ai_parser import (
+
+# Приватный хелпер: тесты SSRF проверяют именно его решение.
+from services.ai_parser import (  # noqa: PLC2701
     AI_PROMPT_HEADER,
     DEFAULT_BACKUP2_BASE_URL,
     DEFAULT_BACKUP2_MODELS,
@@ -41,6 +45,7 @@ from services.ai_parser import (
     AiNoteDraft,
     AiNoteParser,
     AiProvider,
+    _is_safe_public_url,  # тесты SSRF проверяют его решение
 )
 from services.callback import Cb
 from services.sheets import NoteRepository
@@ -622,6 +627,135 @@ def test_draft_fields_skip_service_columns() -> None:
         "URL": "https://x",
         "SCREEN": "fid",
     }
+
+
+# --- Тесты: SSRF в fetch_page и бюджет каскада ---
+
+
+class _Response:
+    """Двойник ответа ``requests``: статус, заголовки и HTML-текст."""
+
+    def __init__(
+        self,
+        status_code: int = 200,
+        text: str = "",
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.status_code = status_code
+        self.text = text
+        self.headers = headers or {}
+
+    def raise_for_status(self) -> None:
+        """Только успешный ответ доходит до разбора HTML."""
+        if self.status_code >= 400:
+            raise RuntimeError(f"{self.status_code}: request failed")
+
+
+@pytest.fixture()
+def blocked_requests(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """``requests.get`` подменён: небезопасный URL не должен его вызвать."""
+    import requests
+
+    calls: list[Any] = []
+
+    def _get(*args: Any, **kwargs: Any) -> _Response:
+        calls.append((args, kwargs))
+        return _Response(text="<title>Secret</title><p>body</p>")
+
+    monkeypatch.setattr(requests, "get", _get)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("http://127.0.0.1:8080", id="loopback-ip"),
+        pytest.param("http://localhost/admin", id="localhost"),
+        pytest.param(
+            "http://169.254.169.254/latest/meta-data/", id="link-local-metadata"
+        ),
+        pytest.param("file:///etc/passwd", id="file-scheme"),
+        pytest.param("http://10.0.0.1/", id="private-ip"),
+        pytest.param("ftp://example.com/", id="ftp-scheme"),
+        pytest.param("http:///no-host", id="empty-host"),
+    ],
+)
+def test_fetch_page_blocks_unsafe_urls(blocked_requests: list[Any], url: str) -> None:
+    """Localhost, приватные/link-local IP и file:// не доходят до requests.get."""
+    assert _is_safe_public_url(url) is False
+
+    assert ai_parser.fetch_page(url) == ("", "")
+    assert blocked_requests == []
+
+
+def test_is_safe_public_url_fails_on_dns_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Сбой DNS — тоже небезопасный адрес: запрос делать нельзя."""
+
+    def _broken(*args: Any, **kwargs: Any) -> Any:
+        raise socket.gaierror("Name or service not known")
+
+    monkeypatch.setattr(ai_parser.socket, "getaddrinfo", _broken)
+
+    assert _is_safe_public_url("https://example.com/page") is False
+
+
+def test_fetch_page_blocks_redirect_to_private_ip(
+    monkeypatch: pytest.MonkeyPatch, blocked_requests: list[Any]
+) -> None:
+    """Редирект на 169.254.169.254 блокируется: второй запрос не делается."""
+    import requests
+
+    def _getaddrinfo(host: str, port: int, *args: Any, **kwargs: Any) -> list[Any]:
+        """Имена резолвятся в публичный IP, а IP-литералы — сами в себя."""
+        try:
+            address = str(ipaddress.ip_address(host))
+        except ValueError:
+            address = "93.184.216.34"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+
+    def _get(url: str, **kwargs: Any) -> _Response:
+        blocked_requests.append((url, kwargs))
+        return _Response(
+            status_code=302, headers={"Location": "http://169.254.169.254/"}
+        )
+
+    monkeypatch.setattr(ai_parser.socket, "getaddrinfo", _getaddrinfo)
+    monkeypatch.setattr(requests, "get", _get)
+
+    assert ai_parser.fetch_page("https://example.com/post") == ("", "")
+    assert [call[0] for call in blocked_requests] == ["https://example.com/post"]
+    # Редиректы не глотает requests: только явный запрос без автоследования.
+    assert blocked_requests[0][1]["allow_redirects"] is False
+
+
+def test_parse_stops_on_exhausted_cascade_budget(
+    monkeypatch: pytest.MonkeyPatch, ai_client: UseAi
+) -> None:
+    """Исчерпан CASCADE_TIMEOUT: перебор моделей прекращается, таймаут урезан."""
+    ai_client["error"] = "503: service unavailable"
+    calls = ai_client["calls"]
+    # Часы: старт 0, перед 1-й моделью осталось 20с, перед 2-й — бюджет кончился.
+    clock = iter([0.0, 40.0, ai_parser.CASCADE_TIMEOUT + 1.0])
+    monkeypatch.setattr(ai_parser.time, "monotonic", lambda: next(clock))
+
+    with pytest.raises(RuntimeError, match="503"):
+        AiNoteParser(
+            _client(ai_client), "first-model", fallback_models=("second-model",)
+        ).parse("Forwarded text")
+
+    assert [call["model"] for call in calls] == ["first-model"]
+    assert calls[0]["timeout"] == min(ai_parser.MODEL_TIMEOUT, 20.0)
+
+
+def test_parse_passes_model_timeout_by_default(ai_client: UseAi) -> None:
+    """Свежий бюджет: каждый запрос ограничен MODEL_TIMEOUT."""
+    AiNoteParser(_client(ai_client), "test-model", fallback_models=()).parse(
+        "Forwarded text"
+    )
+
+    assert ai_client["calls"][0]["timeout"] == ai_parser.MODEL_TIMEOUT
 
 
 # --- Репозиторий: правила разбора из таблицы ---

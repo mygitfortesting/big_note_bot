@@ -22,17 +22,22 @@ Vision-моделей).
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import logging
 import re
+import socket
+import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any, Iterator, Protocol, Sequence
+from urllib.parse import urljoin, urlparse
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "AI_PROMPT_HEADER",
+    "CASCADE_TIMEOUT",
     "DEFAULT_BACKUP2_BASE_URL",
     "DEFAULT_BACKUP2_MODELS",
     "DEFAULT_BACKUP_BASE_URL",
@@ -98,6 +103,9 @@ DEFAULT_BACKUP2_MODELS = (
 
 #: Таймаут одного запроса к модели, секунды.
 MODEL_TIMEOUT = 45.0
+#: Общий бюджет на весь каскад моделей (Google ➔ OpenRouter ➔ Cohere).
+#: Один зависший провайдер не должен съедать время всех оставшихся шагов.
+CASCADE_TIMEOUT = 60.0
 
 #: Сколько символов ответа модели кладём в текст ошибки и в лог.
 RAW_PREVIEW_LIMIT = 150
@@ -114,6 +122,9 @@ DEFAULT_LANGUAGE = (
 
 #: Таймаут загрузки страницы по ссылке, секунды.
 PAGE_TIMEOUT = 10.0
+#: Сколько редиректов разрешаем пройти, проверяя каждый адрес на SSRF.
+_MAX_REDIRECTS = 3
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 #: Сколько символов страницы отдаём модели: остальное всё равно не нужно.
 PAGE_TEXT_LIMIT = 4000
 #: Служебные колонки листа: их заполняет не модель, а сам сценарий.
@@ -391,26 +402,79 @@ class _PageParser(HTMLParser):
             self.chunks.append(data)
 
 
+def _is_safe_public_url(url: str) -> bool:
+    """
+    Безопасен ли адрес для сетевого запроса (защита от SSRF).
+
+    True только для ``http``/``https`` с непустым hostname, все IP-адреса
+    которого публичные (``ip.is_global``). Локальные, приватные, link-local
+    (``169.254.169.254``), multicast и зарезервированные адреса, а также
+    сбой DNS (``socket.gaierror``) дают False — запрос делать нельзя.
+    """
+    try:
+        parsed = urlparse((url or "").strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return False
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(parsed.hostname, port, proto=socket.IPPROTO_TCP)
+        except socket.gaierror:
+            return False
+        if not infos:
+            return False
+        for info in infos:
+            raw_address = info[4][0]
+            if not isinstance(raw_address, str):
+                continue
+            address = raw_address.split("%", 1)[0]
+            try:
+                ip = ipaddress.ip_address(address)
+            except ValueError:
+                return False
+            if not ip.is_global:
+                return False
+        return True
+    except ValueError:  # некорректный порт/URL
+        return False
+
+
 def fetch_page(url: str) -> tuple[str, str]:
     """
     (заголовок, текст) веб-страницы по ссылке.
 
+    Перед запросом адрес проверяется на SSRF (``_is_safe_public_url``), а
+    редиректы проходятся вручную: каждый новый адрес тоже проверяется, чтобы
+    переход на ``127.0.0.1`` или ``169.254.169.254`` был заблокирован.
     При любой ошибке сети (403, таймаут, битый HTML) возвращает пустые
     строки: разбор продолжится по самой ссылке, бот не падает.
     """
     try:
         import requests
-
-        response = requests.get(
-            url,
-            timeout=PAGE_TIMEOUT,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; BigNoteBot/1.0)"},
-        )
-        response.raise_for_status()
-        title, text = _clean_html(response.text or "")
     except Exception:
         return "", ""
-    return title, text[:PAGE_TEXT_LIMIT]
+    target = (url or "").strip()
+    for _ in range(_MAX_REDIRECTS + 1):
+        if not _is_safe_public_url(target):
+            return "", ""
+        try:
+            response = requests.get(
+                target,
+                timeout=PAGE_TIMEOUT,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; BigNoteBot/1.0)"},
+                allow_redirects=False,
+            )
+            if getattr(response, "status_code", 200) in _REDIRECT_STATUSES:
+                location = (getattr(response, "headers", {}) or {}).get("Location")
+                if not location:
+                    return "", ""
+                target = urljoin(target, location)
+                continue
+            response.raise_for_status()
+            title, text = _clean_html(response.text or "")
+        except Exception:
+            return "", ""
+        return title, text[:PAGE_TEXT_LIMIT]
+    return "", ""
 
 
 # --- Разбор ответа модели ---
@@ -513,14 +577,31 @@ class AiNoteParser:
         ``draft.model_name`` (``"<провайдер>/<модель>"``). Если сработала
         только ссылка-заглушка (никто не вернул JSON), ``model_name``
         остаётся пустым — подпись «Model:» тогда не выводится.
+
+        На весь перебор моделей даётся общий бюджет ``CASCADE_TIMEOUT``
+        (``deadline``): оставшееся время урезает таймаут каждого запроса,
+        а при его исчерпании перебор прерывается и возвращается последняя
+        ошибка/ссылка-заглушка.
         """
         system = system_prompt(sources, columns, ai_prompt)
         user = self._content(text, image)
         problem: Exception | None = None
+        deadline = time.monotonic() + CASCADE_TIMEOUT
         for provider in self.providers(image):
             for model in provider.steps(image):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    logger.warning(
+                        "AI cascade budget of %.0fs is exhausted before %s/%s",
+                        CASCADE_TIMEOUT,
+                        provider.name,
+                        model,
+                    )
+                    break
                 try:
-                    raw = self._ask(provider, model, system, user)
+                    raw = self._ask(
+                        provider, model, system, user, min(MODEL_TIMEOUT, remaining)
+                    )
                 except Exception as error:
                     problem = error
                     if image is not None and is_vision_error(error):
@@ -573,8 +654,19 @@ class AiNoteParser:
         return self._link_draft(text, file_id=file_id, wanted=columns)
 
     @staticmethod
-    def _ask(provider: AiProvider, model: str, system: str, user: Any) -> str:
-        """Один запрос к модели провайдера; возвращает текст ответа."""
+    def _ask(
+        provider: AiProvider,
+        model: str,
+        system: str,
+        user: Any,
+        timeout: float = MODEL_TIMEOUT,
+    ) -> str:
+        """
+        Один запрос к модели провайдера; возвращает текст ответа.
+
+        ``timeout`` ограничивает шаг оставшимся бюджетом каскада: зависший
+        провайдер не съедает время остальных моделей.
+        """
         response = provider.client.chat.completions.create(
             model=model,
             messages=[
@@ -582,6 +674,7 @@ class AiNoteParser:
                 {"role": "user", "content": user},
             ],
             temperature=0,
+            timeout=timeout,
         )
         return response.choices[0].message.content or ""
 
