@@ -19,8 +19,9 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 from config import MAX_COLUMNS, get_sheet
 
@@ -471,6 +472,11 @@ class _SheetBound:
         self._sheet = sheet
 
     @property
+    def user_id(self) -> int | None:
+        """Владелец листа (ключ кэша и ``user_lock``)."""
+        return self._user_id
+
+    @property
     def sheet(self) -> Any:
         if self._sheet is None:
             self._sheet = self._resolve_sheet()
@@ -835,6 +841,17 @@ class NoteRepository(_SheetBound):
         ):
             invalidate_cache(self._user_id)
         return sorted_values
+
+    def replace_rows(self, values: list[list[str]]) -> None:
+        """Записывает готовый снимок листа (шапка + строки) и обновляет кэш.
+
+        Публичный вход для пакетных правок: вызывающий код уже знает итоговый
+        снимок (например, поля черновика ✨ AI Note поверх новой строки), и
+        сортировка здесь не нужна — ``create`` только что отсортировал лист.
+        """
+        self._write_snapshot(values)
+        if not _remember_values(self.sheet, values, self._user_id):
+            invalidate_cache(self._user_id)
 
     def _write_snapshot(self, values: list[list[str]]) -> None:
         """Пишет снимок в лист одним update (шапка — первой строкой)."""

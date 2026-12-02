@@ -74,6 +74,8 @@ handlers/
   ai_note_handler.py      ✨ AI Note: приём сообщения, черновик, сохранение
   columns_handler.py      управление колонками
   notes_common.py         общие состояния (NoteStates), NoteContext и хелперы
+                          (repo_of, column_service_of, write_user_id,
+                           open_main_menu, render_or_send)
 services/
   sheets.py               единственный слой gspread: SheetCache, NoteRepository, ColumnService
   ai_parser.py            разбор сообщения в AiNoteDraft, промпт, загрузка страницы
@@ -81,7 +83,7 @@ services/
   buttons.py              тексты кнопок и сообщений
   keyboards.py            сборка InlineKeyboardMarkup
   telegram_io.py          вывод в Telegram и user_lock(user_id)
-  text_utils.py           экранирование, разбиение длинных сообщений, карточка
+  text_utils.py           экранирование, code_list, разбиение длинных сообщений, карточка
   healthcheck.py          HTTP-сервер здоровья для Render
 tests/                    офлайн-тесты на FakeSheet и FakeMessage (см. TEST.md)
 ```

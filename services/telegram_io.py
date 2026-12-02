@@ -4,7 +4,6 @@ import asyncio
 import logging
 from typing import Any, TypeAlias, cast
 
-import gspread.exceptions
 from aiogram import types
 
 from services.text_utils import escape_html, plain_text, split_messages
@@ -126,10 +125,7 @@ async def status_message(target: Target, text: str, **kwargs) -> None:
 
 
 async def reply(target: Target, text: str, markup=None, **kwargs) -> None:
-    """
-    Отправляет сообщение в чат, из которого пришёл target.
-    Для CallbackQuery дополнительно «гасит часики» на кнопке.
-    """
+    """Отправляет сообщение в чат, из которого пришёл target (без печати кнопок)."""
     message = _message_of(target)
     if message is not None:
         await message.answer(text, reply_markup=markup, **kwargs)
@@ -152,8 +148,14 @@ async def safe_reply(target: Target, text: str, **kwargs) -> None:
 
 
 def _is_quota_error(error: Exception) -> bool:
-    """Google Sheets вернул 429 (превышен лимит запросов в минуту)."""
-    if isinstance(error, gspread.exceptions.APIError):
+    """Google Sheets вернул 429 (превышен лимит запросов в минуту).
+
+    Класс ``APIError`` ищется в MRO по имени: ``gspread`` cтавится только
+    там, где он реально нужен (запись в Sheets), а чтение кода/текста ошибки
+    не тянет тяжёлый импорт в остальные тесты.
+    """
+    names = {cls.__name__ for cls in type(error).__mro__}
+    if "APIError" in names:
         response = getattr(error, "response", None)
         status = getattr(response, "status_code", None) or getattr(error, "code", None)
         if status == 429:

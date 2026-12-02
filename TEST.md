@@ -2,8 +2,8 @@
 
 Все тесты работают офлайн: Google Sheets и Telegram заменены двойниками
 (`tests/fakes.py`), данные создаются фабриками (`tests/factories.py`),
-общие фикстуры (`use_repo`, `use_service`) и хелперы (`callback`, `flat`)
-лежат в `tests/conftest.py`.
+общие фикстуры (`use_repo`, `use_service`) и хелперы (`callback`, `flat`,
+`message`) и тип фикстуры `UseRepo` лежат в `tests/conftest.py`.
 
 Запуск:
 
@@ -96,7 +96,8 @@ pytest tests -m "not integration" -q
 | `test_locate_rereads_sheet_when_cached_snapshot_is_stale` | ID нет в кэше, но есть в листе — `locate`/`get` перечитывают лист и находят заметку. |
 | `test_locate_rereads_sheet_when_id_appears_in_new_sheet_object` | Ключ кэша стабилен: новый объект листа с тем же `title` видит те же данные. |
 
-| `test_persist_sorted_updates_sheet_and_cache` | `_persist_sorted` сортирует снимок, пишет в лист и обновляет кэш. |
+| `test_persist_sorted_updates_sheet_and_cache` | `replace_rows` пишет готовый снимок в лист (порядок берётся как есть) и обновляет кэш. |
+| `test_append_note_fills_draft_fields_in_cached_snapshot` | ✨ AI Note: `_append_note` заполняет поля черновика (DESCRIPTION, SCREEN) в копии кэшированного снимка — без дополнительных чтений листа. |
 | `test_add_source_updates_cache_without_redundant_reads` | `add_source` делает 1 чтение при пустом кэше и 0 при тёплом. |
 
 ---
@@ -328,18 +329,18 @@ async-клиент не годится. Сценарии собираются х
 | `test_main_menu_has_sync_button` | В главном меню есть «🔄 Sync» с `Cb.SYNC`, рядом с «📊 Columns». |
 | `test_help_text_sections` | `/help` разбит на три раздела (создание/просмотр/таблица) и упоминает `✨ AI Note`, `🗂 Sources`, `📊 Columns`, `🔄 Sync`, `/refresh`, `/table`. |
 | `test_cmd_help_answers_html_with_back_button` | «/help» сбрасывает сценарий и отвечает `buttons.HELP_TEXT` одной кнопкой «🏠 Main menu» (`Cb.TO_MAIN`). |
-| `test_cmd_help_reports_answer_error` | Сбой отправки справки уходит в `send_error_message`, а не остаётся только в логе aiogram. |
+| `test_command_reports_answer_error` | «/help» и «/table» (общий хелпер `_start_session`) — один параметризованный тест: сбой отправки уходит в `send_error_message`, а не остаётся только в логе aiogram. |
 | `test_cmd_start_registers_sheets_and_opens_menu` | `/start` вызывает `setup_user_sheets` с `from_user` события, сбрасывает FSM и открывает главное меню. |
 | `test_cmd_start_reports_setup_error` | Сбой регистрации вкладок показывается через `send_error_message`; главное меню при этом не отправляется. |
 | `test_cmd_start_ignores_event_without_user` | Сообщение без `from_user` не регистрирует вкладки и не отправляет ничего. |
 | `test_cmd_table_shows_link_for_admin` | Админ получает `buttons.TABLE_LINK_PROMPT` с кнопкой-ссылкой на таблицу (`URL`), состояние сброшено. |
 | `test_cmd_table_denies_regular_user` | Не-админу уходит только `buttons.ADMIN_ONLY`, ссылка на таблицу не показывается. |
 | `test_cmd_table_ignores_event_without_user` | Без `from_user` «/table» молча завершается: ни отказа, ни ссылки (через публичный `bot.cmd_table`). |
-| `test_cmd_table_reports_answer_error` | Ошибка отправки ссылки уходит в `send_error_message` (общий хелпер `_start_session`). |
 | `test_back_to_main_clears_state_and_opens_menu` | «🏠 Main menu»: кнопка погашена, FSM сброшен, главное меню открыто. |
 | `test_cmd_refresh_clears_cache_and_rereads` | `/refresh` (общий `sync_notes`) инвалидирует кэш по `user_id` события (`calls == [99]`), физически сортирует лист (`sort_notes`), перечитывает его (ручная строка с пробелами встала по `(SOURCE, TITLE)`) и отправляет одно сообщение `buttons.SYNCED`. |
 | `test_cb_sync_invalidates_cache_and_refreshes_notes` | «🔄 Sync» идёт через тот же `sync_notes`: кэш сброшен, лист отсортирован, свежая заметка читается, отправлено ровно одно сообщение — `buttons.SYNCED`. |
 | `test_sync_reports_read_error` | Ошибка чтения после сброса кэша показывается пользователю, главное меню всё равно открывается. |
+| `test_cb_sync_reports_read_error` | «🔄 Sync» (callback-ветка `sync_notes`) — та же обработка ошибки чтения, что у `/refresh`: сообщение об ошибке + главное меню. |
 | `test_serve_health_logs_start_failure` | Падение `run_health_server` в фоновом потоке попадает в лог (`logger.exception`), а не исчезает молча. |
 | `test_start_health_server_runs_target_in_thread` | `_start_health_server` запускает именно `_serve_health` в daemon-потоке. |
 | `test_setup_bot_fails_without_token` | Невалидный `BOT_TOKEN` останавливает запуск до старта polling (`RuntimeError` пробрасывается). |

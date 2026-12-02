@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -45,12 +44,10 @@ from services.ai_parser import (
 )
 from services.callback import Cb
 from services.sheets import NoteRepository
-from tests.conftest import callback, flat, message
+from tests.conftest import UseRepo, callback, flat, message
 from tests.factories import note_row, repo_for, rows_by_header
 from tests.fakes import FakeSheet, FakeState
 
-#: Фикстура ``use_repo`` из ``tests.conftest``.
-UseRepo = Callable[[NoteRepository], NoteRepository]
 #: Фикстура ``ai_client`` — двойник клиента модели с журналом запросов.
 UseAi = dict[str, Any]
 

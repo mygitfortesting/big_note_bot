@@ -13,6 +13,7 @@ from services.sheets import (
     Note,
     NoteRepository,
     column_letter,
+    headers_of,
     note_sort_key,
     pad_row,
 )
@@ -581,16 +582,42 @@ def test_locate_rereads_sheet_when_id_appears_in_new_sheet_object() -> None:
 
 
 def test_persist_sorted_updates_sheet_and_cache() -> None:
-    """_persist_sorted сортирует снимок, пишет в sheet и кэш."""
+    """``replace_rows`` пишет готовый снимок в лист и обновляет кэш.
+
+    Публичный вход для пакетных правок (черновик ✨ AI Note): вызывающий код
+    присылает уже готовый порядок, сервис не пересортировывает его.
+    """
     repo, sheet = repo_for([])
     headers = list(NOTES_HEADERS)
-    rows = [
-        note_row("1", "Twitter", "b"),
-        note_row("2", "Blog", "a"),
-    ]
-    repo._persist_sorted(headers, [headers, *rows])
-    assert sheet.rows[1][0] == "2"  # Blog a идет первым
+    repo.replace_rows([headers, note_row("2", "Blog", "a"), note_row("1", "X", "b")])
+    assert [row[0] for row in sheet.rows[1:]] == ["2", "1"]
     assert repo.get("2") is not None
+
+
+def test_append_note_fills_draft_fields_in_cached_snapshot() -> None:
+    """✨ AI Note: ``_append_note`` пишет поля черновика без чтения листа.
+
+    ``create`` записал строку и положил снимок в кэш; ``_append_note`` правит
+    копию этого снимка и пишет обратно через ``replace_rows``.
+    """
+    import handlers.ai_note_handler
+    from services.ai_parser import AiNoteDraft
+
+    repo, sheet = repo_for([note_row("1", "Blog", "Old")])
+    setattr(sheet, "title", "Notes_1")
+    counting = _CountingSheet(sheet)
+    repo._sheet = counting
+    draft = AiNoteDraft(source="Blog", title="Fresh", fields={"DESCRIPTION": "From AI"})
+
+    note_id = handlers.ai_note_handler._append_note(repo, draft)
+
+    assert note_id and note_id != "1"
+    headers = headers_of(repo.all_values())
+    note = repo.get(note_id)
+    assert note is not None
+    assert note.title == "Fresh"
+    assert note.field(headers, "DESCRIPTION") == "From AI"
+    assert [row[2] for row in sheet.rows[1:]].count("Fresh") == 1
 
 
 def test_add_source_updates_cache_without_redundant_reads() -> None:

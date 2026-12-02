@@ -136,8 +136,6 @@ EDIT_SOURCE_PROMPT = (
 )
 #: Блок существующих источников: копируется тапом по <code>.
 EDIT_SOURCE_LIST = "\n\nExisting sources:\n{sources}"
-#: Источник в списке подсказки — уже экранирован вызывающим кодом.
-EDIT_SOURCE_ITEM = "<code>{source}</code>"
 #: Отправили «-» (очистку) в колонку SOURCE.
 EDIT_SOURCE_EMPTY = "⚠️ Source must not be empty. Send a source name:"
 
@@ -177,6 +175,26 @@ SEARCH_RESULTS = "🔎 <b>Found</b> — {count} note(s):"
 NOTE_SAVED = "✅ Saved."
 PHOTO_SAVED = "✅ Screenshot saved to SCREEN."
 SYNCED = "🔄 Synced with Google Sheets."
+
+# --- Предупреждения и подсказки ---
+#: Общая подсказка для ``ValueError`` сервисов (пустое имя и т.п.).
+WARNING = "⚠️ {error}"
+NOTE_NOT_FOUND = "⚠️ Note not found."
+SOURCE_NAME_EMPTY = "⚠️ Source name must not be empty."
+COLUMN_NAME_EMPTY = "⚠️ Column name must not be empty."
+COLUMN_MISSING = "⚠️ This column no longer exists."
+COLUMN_READ_ONLY = "🔒 This column is read-only."
+COLUMN_FIXED = "🔒 {field} is a service column."
+COLUMN_LOCKED = "🔒 {error}"
+COLUMN_NOTHING_TO_REORDER = "⚠️ There is nothing to reorder yet."
+SEND_TEXT = "⚠️ Please send text."
+SEND_TEXT_FIELD = "⚠️ Please send text for this field."
+SEND_PHOTO = "⚠️ Please send a photo."
+SEND_PHOTO_SCREEN = "⚠️ Please send the screenshot as a photo."
+SOURCE_LOST_START = "⚠️ Source is lost, start again."
+DELETE_NOTE_PROMPT = "🗑 <b>Delete note</b> <b>{name}</b>?\n\nThis cannot be undone."
+AI_CHANGE_SOURCE_PROMPT = "🗂 <b>Change source</b>\n\nCurrent: <b>{source}</b>"
+AI_DEFAULT_SOURCE = "AI Notes"
 
 COLUMNS_PROMPT = (
     "📋 <b>Columns</b>\n\n"

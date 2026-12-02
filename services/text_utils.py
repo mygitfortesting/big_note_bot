@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import html
 import re
-from typing import Sequence
+from collections.abc import Sequence
 
 #: Лимит текста одного сообщения Telegram.
 MESSAGE_LIMIT = 4096
@@ -35,6 +35,17 @@ def plain_text(text: str, limit: int = 3000) -> str:
     """Текст без HTML-разметки — запасной вариант, если HTML не принят Telegram."""
     stripped = _TAG_RE.sub("", text or "")
     return html.unescape(stripped)[:limit]
+
+
+def code_list(items: Sequence[str], separator: str = ", ") -> str:
+    """
+    Элементы списка через запятую, каждый в ``<code>`` и с экранированием.
+
+    Общий формат для списков источников (подсказка при правке SOURCE и экран
+    ➕ Add source): имя копируется тапом, а ``<``/``>`` из таблицы не ломают
+    разметку.
+    """
+    return separator.join(f"<code>{escape_html(item)}</code>" for item in items)
 
 
 def split_messages(text: str, limit: int = MESSAGE_LIMIT) -> list[str]:
@@ -66,6 +77,18 @@ def split_messages(text: str, limit: int = MESSAGE_LIMIT) -> list[str]:
     if current:
         parts.append(current)
     return parts
+
+
+def _numbered_lines(items: Sequence[str], start: int = 1) -> list[str]:
+    """Строки нумерованного списка ``1. <code>...</code>`` без сетевых вызовов.
+
+    Общий формат для экрана источника, «📖 Show all notes», «📋 Columns»
+    и списка порядка колонок: имя заметки/колонки копируется тапом.
+    """
+    return [
+        f"{position}. <code>{escape_html(name)}</code>"
+        for position, name in enumerate(items, start=start)
+    ]
 
 
 def _is_filled(value: str | None) -> bool:

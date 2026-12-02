@@ -27,8 +27,10 @@ from handlers.notes_common import (
     clean_value,
     note_context,
     note_title,
+    open_main_menu,
     repo_of,
     write_note_cell,
+    write_user_id,
 )
 from handlers.sources_handler import (
     show_source_screen,
@@ -57,10 +59,9 @@ from services.telegram_io import (
     send_parts,
     show_main_menu,
     status_message,
-    user_id_of,
     user_lock,
 )
-from services.text_utils import escape_html, with_min_width
+from services.text_utils import code_list, escape_html, with_min_width
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +80,12 @@ router.include_router(card_router)
 
 
 async def send_main_menu(event: types.Message | types.CallbackQuery) -> None:
-    """Показывает главное меню (кнопки: Add note, Notes by source, ...)."""
-    await show_main_menu(event, buttons.MAIN_MENU_PROMPT, keyboards.main_menu())
+    """Показывает главное меню (кнопки: Add note, Notes by source, ...).
+
+    Сборка текста и клавиатуры живёт в ``notes_common.open_main_menu`` —
+    там же берут её мастер и ✨ AI Note (без лишних реэкспортов).
+    """
+    await open_main_menu(event)
 
 
 # --- Карточка заметки ---
@@ -102,7 +107,7 @@ async def show_note(event: types.Message | types.CallbackQuery, note_id: str) ->
         await send_error_message(event, e)
         return
     if ctx is None:
-        await show_main_menu(event, "⚠️ Note not found.", keyboards.back_to_main())
+        await show_main_menu(event, buttons.NOTE_NOT_FOUND, keyboards.back_to_main())
         return
     text = ctx.card_text()
     markup = keyboards.note_card(ctx.note_id, ctx.source)
@@ -174,11 +179,7 @@ def _source_list_text(sources: list[str]) -> str:
     """Блок с существующими источниками в ``<code>...</code>`` или пустая строка."""
     if not sources:
         return ""
-    items = ", ".join(
-        buttons.EDIT_SOURCE_ITEM.format(source=escape_html(source))
-        for source in sources
-    )
-    return buttons.EDIT_SOURCE_LIST.format(sources=items)
+    return buttons.EDIT_SOURCE_LIST.format(sources=code_list(sources))
 
 
 async def _source_prompt(repo: NoteRepository, ctx: NoteContext, col_index: int) -> str:
@@ -214,11 +215,11 @@ async def cb_edit_cell(callback: types.CallbackQuery, state: FSMContext) -> None
         await send_error_message(callback, e)
         return
     if ctx is None or not (1 <= col_index <= len(ctx.headers)):
-        await alert(callback, "⚠️ This column no longer exists.")
+        await alert(callback, buttons.COLUMN_MISSING)
         return
     field = ctx.headers[col_index - 1]
     if field.strip().upper() in NON_EDITABLE_HEADERS:
-        await alert(callback, "🔒 This column is read-only.")
+        await alert(callback, buttons.COLUMN_READ_ONLY)
         return
     await state.set_state(NoteStates.wait_value)
     await state.update_data(note_id=note_id, col_index=col_index)
@@ -268,7 +269,7 @@ async def got_field_value(message: types.Message, state: FSMContext) -> None:
         await state.update_data(note_id=note_id, col_index=col_index)
         await status_message(message, buttons.EDIT_SOURCE_EMPTY)
         return
-    user_id = user_id_of(message) or repo._user_id
+    user_id = write_user_id(message, repo)
     async with user_lock(user_id):
         try:
             await asyncio.to_thread(write_note_cell, repo, note_id, col_index, value)
@@ -321,10 +322,10 @@ async def got_photo(message: types.Message, state: FSMContext) -> None:
     if repo is None or not note_id:
         return
     if not message.photo:
-        await status_message(message, "⚠️ Please send a photo.")
+        await status_message(message, buttons.SEND_PHOTO)
         return
     file_id = message.photo[-1].file_id
-    user_id = user_id_of(message) or repo._user_id
+    user_id = write_user_id(message, repo)
     async with user_lock(user_id):
         try:
             col_index = await asyncio.to_thread(screen_column, repo)
@@ -338,7 +339,7 @@ async def got_photo(message: types.Message, state: FSMContext) -> None:
 @card_router.message(NoteStates.wait_photo)
 async def got_photo_wrong_type(message: types.Message, state: FSMContext) -> None:
     """Вместо фото прислали текст — просим фото ещё раз."""
-    await status_message(message, "⚠️ Please send the screenshot as a photo.")
+    await status_message(message, buttons.SEND_PHOTO_SCREEN)
 
 
 def screen_column(repo: NoteRepository) -> int:
@@ -368,12 +369,9 @@ async def cb_note_delete_ask(callback: types.CallbackQuery) -> None:
         await send_error_message(callback, e)
         return
     if ctx is None:
-        await alert(callback, "⚠️ Note not found.")
+        await alert(callback, buttons.NOTE_NOT_FOUND)
         return
-    prompt = (
-        f"🗑 <b>Delete note</b> <b>{escape_html(ctx.title)}</b>?\n\n"
-        "This cannot be undone."
-    )
+    prompt = buttons.DELETE_NOTE_PROMPT.format(name=escape_html(ctx.title))
     await show_main_menu(
         callback,
         with_min_width(prompt),
@@ -393,7 +391,7 @@ async def cb_note_delete(callback: types.CallbackQuery, state: FSMContext) -> No
     if repo is None:
         return
     note_id = ref.note_id
-    user_id = user_id_of(callback) or repo._user_id
+    user_id = write_user_id(callback, repo)
     async with user_lock(user_id):
         try:
             ctx = await asyncio.to_thread(note_context, repo, note_id)

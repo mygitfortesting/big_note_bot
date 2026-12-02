@@ -33,7 +33,7 @@ from config import (
     backup_ai_model,
     has_ai_key,
 )
-from handlers.notes_common import repo_of
+from handlers.notes_common import repo_of, write_user_id
 from services import buttons, keyboards
 from services.ai_parser import (
     DEFAULT_BACKUP2_MODELS,
@@ -56,6 +56,7 @@ from services.callback import Cb, Cmd
 from services.sheets import (
     ID_HEADER,
     NoteRepository,
+    cell,
     headers_of,
     is_empty,
     screen_slot_index,
@@ -65,7 +66,6 @@ from services.telegram_io import (
     send_error_message,
     show_main_menu,
     status_message,
-    user_id_of,
     user_lock,
 )
 from services.text_utils import escape_html, with_min_width
@@ -85,7 +85,7 @@ class AiStates(StatesGroup):
 
 
 #: Источник для черновика указан неверно: имя пустое.
-NO_VALID_SOURCE = "⚠️ Source name must not be empty."
+NO_VALID_SOURCE = buttons.SOURCE_NAME_EMPTY
 
 
 # --- Разбор сообщения ---
@@ -362,11 +362,14 @@ def _append_note(repo: NoteRepository, draft: AiNoteDraft) -> str:
 
     ``create`` уже записал строку и обновил снимок в кэше, поэтому поля
     черновика дописываются прямо в этот снимок: лишнего чтения листа нет.
+    Снимок редактируется копией (``list(snapshot)``): ``all_values`` отдаёт
+    кэш без копии, и правка на месте портила бы соседние чтения. Публичный
+    ``replace_rows`` пишет итоговый снимок — без доступа к приватным полям.
     """
     source = draft.source.strip()
     title = draft.title.strip()
     note_id = repo.create(source, title)
-    snapshot = repo.all_values()
+    snapshot = list(repo.all_values())
     headers = headers_of(snapshot) or list(repo.headers())
     row = _row_for_values(headers, source, title, draft_fields(draft))
     id_col = _id_position(headers)
@@ -374,7 +377,7 @@ def _append_note(repo: NoteRepository, draft: AiNoteDraft) -> str:
         (
             position
             for position, item in enumerate(snapshot)
-            if position and item and item[id_col].strip() == note_id
+            if position and item and cell(item, id_col).strip() == note_id
         ),
         None,
     )
@@ -383,7 +386,7 @@ def _append_note(repo: NoteRepository, draft: AiNoteDraft) -> str:
     current = list(snapshot[found]) + [""] * (len(headers) - len(snapshot[found]))
     # ID остаётся прежним, остальные пустые ячейки заполняются черновиком.
     snapshot[found] = [current[index] or row[index] for index in range(len(headers))]
-    repo._persist_sorted(headers, snapshot)
+    repo.replace_rows(snapshot)
     return note_id
 
 
@@ -558,7 +561,7 @@ async def cb_ai_source(callback: types.CallbackQuery, state: FSMContext) -> None
     await state.update_data(mode="source")
     await show_main_menu(
         callback,
-        f"🗂 <b>Change source</b>\n\nCurrent: <b>{escape_html(draft.source)}</b>",
+        buttons.AI_CHANGE_SOURCE_PROMPT.format(source=escape_html(draft.source)),
         keyboards.ai_sources(sources),
     )
 
@@ -592,8 +595,8 @@ async def cb_ai_save(callback: types.CallbackQuery, state: FSMContext) -> None:
     if draft is None:
         draft = AiNoteDraft()
     if not draft.source.strip():
-        draft.source = "AI Notes"
-    user_id = user_id_of(callback) or repo._user_id
+        draft.source = buttons.AI_DEFAULT_SOURCE
+    user_id = write_user_id(callback, repo)
     async with user_lock(user_id):
         try:
             note_id = await asyncio.to_thread(_append_note, repo, draft)

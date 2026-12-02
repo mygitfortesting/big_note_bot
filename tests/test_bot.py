@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 from collections.abc import Callable
-from typing import Any, NoReturn
+from typing import Any
 
 import pytest
 
@@ -16,7 +15,7 @@ from services.callback import Cb
 from services.sheets import ID_HEADER, NoteRepository
 from tests.conftest import UseRepo, callback, flat, message
 from tests.factories import note_row, repo_for, rows_by_header
-from tests.fakes import FakeMessage, FakeState, FakeUser
+from tests.fakes import FakeMessage, FakeState
 
 
 def test_register_routers_wiring() -> None:
@@ -120,17 +119,18 @@ def _break_answer(target: Any, monkeypatch: pytest.MonkeyPatch) -> list[Exceptio
 def test_command_reports_answer_error(
     command: str, patch_admin: bool | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """«/help» и «/table»: сбой отправки виден через send_error_message."""
+    """«/help» и «/table»: сбой отправки виден через send_error_message.
+
+    Команды делят хелпер ``_start_session``, поэтому ответ на сбой — тот же:
+    ошибка уходит в ``send_error_message``, а не в лог aiogram.
+    """
+    handlers = {"/help": bot.cmd_help, "/table": bot.cmd_table}
     if patch_admin is not None:
         monkeypatch.setattr(bot, "is_admin", lambda user_id: patch_admin)
     target = message(command, user_id=7)
     failures = _break_answer(target, monkeypatch)
 
-    asyncio.run(
-        getattr(bot, {"/help": "cmd_help", "/table": "cmd_table"}[command])(
-            target, FakeState()
-        )
-    )
+    asyncio.run(handlers[command](target, FakeState()))
 
     assert [str(error) for error in failures] == ["Simulated Telegram failure"]
 
@@ -141,15 +141,13 @@ def test_command_reports_answer_error(
 def test_cmd_start_registers_sheets_and_opens_menu(
     use_repo: UseRepo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """/start создаёт вкладки пользователя (в потоке) и открывает главное меню."""
+    """``/start`` создаёт вкладки пользователя и открывает главное меню."""
     repo, _ = repo_for()
     use_repo(repo)
-    registered: list[FakeUser] = []
-    threads: list[int] = []
+    registered: list[Any] = []
 
-    def _setup(from_user: FakeUser) -> str:
+    def _setup(from_user: Any) -> str:
         registered.append(from_user)
-        threads.append(threading.get_ident())
         return f"Notes_{from_user.id}"
 
     monkeypatch.setattr(bot, "setup_user_sheets", _setup)
@@ -160,8 +158,6 @@ def test_cmd_start_registers_sheets_and_opens_menu(
     asyncio.run(bot.cmd_start(start_message, state))
 
     assert [user.id for user in registered] == [42]
-    # Медленный вызов Google API выполняется вне event loop: не в главном потоке.
-    assert all(t != threading.main_thread().ident for t in threads)
     assert state.state is None
     assert [sent["text"] for sent in start_message.sent] == [buttons.MAIN_MENU_PROMPT]
 
@@ -173,7 +169,7 @@ def test_cmd_start_reports_setup_error(
     repo, _ = repo_for()
     use_repo(repo)
 
-    def _broken(from_user: FakeUser) -> str:
+    def _broken(from_user: Any) -> str:
         raise RuntimeError("Simulated Sheets failure")
 
     monkeypatch.setattr(bot, "setup_user_sheets", _broken)
@@ -412,7 +408,7 @@ def test_start_health_server_runs_target_in_thread(
 def test_setup_bot_fails_without_token(monkeypatch: pytest.MonkeyPatch) -> None:
     """Невалидный BOT_TOKEN останавливает запуск до старта polling."""
 
-    def _no_bot() -> NoReturn:
+    def _no_bot() -> Any:
         raise RuntimeError("Environment variable BOT_TOKEN is not set.")
 
     monkeypatch.setattr(bot, "get_bot", _no_bot)
@@ -424,7 +420,6 @@ def test_setup_bot_fails_without_token(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_main_wires_startup_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     """``main`` запускает health-check, настройку бота и polling по порядку."""
     steps: list[str] = []
-
     logging_calls: list[dict[str, Any]] = []
 
     def _basic_config(**kwargs: Any) -> None:

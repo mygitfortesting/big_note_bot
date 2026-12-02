@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 
 import pytest
 
@@ -18,7 +17,6 @@ from services.sheets import (
     SOURCE_HEADER,
     TITLE_HEADER,
     Note,
-    NoteRepository,
 )
 from services.telegram_io import _is_quota_error
 from services.text_utils import (
@@ -29,12 +27,9 @@ from services.text_utils import (
     split_messages,
     with_min_width,
 )
-from tests.conftest import callback, flat, message
+from tests.conftest import UseRepo, callback, flat, message
 from tests.factories import note_row, repo_for, rows_by_header
 from tests.fakes import FakeState
-
-#: Фикстура ``use_repo``: замена ``repo_of`` репозиторием теста.
-UseRepo = Callable[[NoteRepository], NoteRepository]
 
 
 def _make_context(headers: list[str] | None = None, **fields: str) -> NoteContext:
@@ -644,7 +639,11 @@ def test_plain_text_cleans_tags_and_unescapes_entities() -> None:
 
 
 def test_is_quota_error_logic() -> None:
-    """_is_quota_error проверяет 429 в APIError или слова quota/rate рядом с 429."""
+    """_is_quota_error проверяет 429 в APIError или слова quota/rate рядом с 429.
+
+    Подходит и настоящий ``gspread.exceptions.APIError`` (класс ищется по имени
+    в MRO), и его двойник в тестах — без импорта gspread в telegram_io.
+    """
     import gspread.exceptions
 
     class DummyResponse:
@@ -654,9 +653,23 @@ def test_is_quota_error_logic() -> None:
         def json(self) -> dict[str, object]:
             return {"error": {"code": 429, "message": "Quota exceeded"}}
 
+    class FakeAPIError(Exception):
+        """Двойник ``gspread.exceptions.APIError``: тот же класс по имени."""
+
+        def __init__(self, response: object) -> None:
+            super().__init__("APIError 429")
+            self.response = response
+
+    FakeAPIError.__name__ = "APIError"
+
     api_err = gspread.exceptions.APIError(DummyResponse())
     assert _is_quota_error(api_err) is True
+    assert _is_quota_error(FakeAPIError(DummyResponse())) is True
 
+    class Other(DummyResponse):
+        status_code = 500
+
+    assert _is_quota_error(FakeAPIError(Other())) is False
     assert _is_quota_error(Exception("429: rate limit exceeded")) is True
     assert _is_quota_error(Exception("Quota exceeded (code 429)")) is True
     assert _is_quota_error(Exception("Random 429 happened")) is False

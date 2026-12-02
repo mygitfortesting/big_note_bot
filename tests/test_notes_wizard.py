@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -18,14 +17,10 @@ from services.sheets import (
     SCREEN_HEADER,
     SOURCE_HEADER,
     TITLE_HEADER,
-    NoteRepository,
 )
-from tests.conftest import callback, flat, message
+from tests.conftest import UseRepo, callback, flat, message
 from tests.factories import note_row, repo_for, rows_by_header
 from tests.fakes import FakeSheet, FakeState
-
-#: Фикстура ``use_repo`` из ``tests.conftest``.
-UseRepo = Callable[[NoteRepository], NoteRepository]
 
 
 class _Photo:

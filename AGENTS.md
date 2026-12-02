@@ -14,8 +14,8 @@ Telegram-бот заметок: `Python 3.13`, `aiogram 3.x`, `gspread`, `openai
 - `services/callback.py` — реестр `Cmd`/`Cb` (в списках индексы или короткие `note_id`: лимит 64 байта). Имя источника всегда едет в хвосте `prefix:<note_id>:<source>` и разбирается через `split(":", maxsplit)` — двоеточия внутри не режутся.
 - `services/buttons.py`, `services/keyboards.py` — тексты и `InlineKeyboardMarkup` (`_rows` проверяет `per_row >= 1`).
 - `services/telegram_io.py` — вывод в Telegram (`show_main_menu`, `status_message`, `send_parts`, `send_error_message`, `alert`) и `user_lock(user_id)`.
-- `services/text_utils.py` — `escape_html`, `split_messages`, `note_card_text`, `with_min_width`.
-- `handlers/` — `notes_handler.py` (публичный API пакета, карточка, поиск, удаление), `wizard_handler.py` (мастер заметки: `start_add_note` = `/add_note` + `➕ Add note`, `start_add_source` = `/add_source` + `🆕 Add source`), `sources_handler.py` (источники: единый `show_source_screen` для номера в «🗂 Sources», `⬅️ Back` и переименования), `ai_note_handler.py` (✨ AI Note: `start_ai_note` = `/ai_note` + `✨ AI Note`, `AiStates`, черновик, сохранение), `columns_handler.py` (колонки), `notes_common.py` (`NoteStates`, `NoteContext`, хелперы).
+- `services/text_utils.py` — `escape_html`, `code_list` (список в `<code>`), `split_messages`, `note_card_text`, `with_min_width`.
+- `handlers/` — `notes_handler.py` (публичный API пакета, карточка, поиск, удаление), `wizard_handler.py` (мастер заметки: `start_add_note` = `/add_note` + `➕ Add note`, `start_add_source` = `/add_source` + `🆕 Add source`), `sources_handler.py` (источники: единый `show_source_screen` для номера в «🗂 Sources», `⬅️ Back` и переименования), `ai_note_handler.py` (✨ AI Note: `start_ai_note` = `/ai_note` + `✨ AI Note`, `AiStates`, черновик, сохранение), `columns_handler.py` (колонки), `notes_common.py` (единственное место общих хелперов хендлеров: `NoteStates`, `NoteContext`, `repo_of`, `column_service_of`, `write_user_id` — ключ `user_lock` через `owner.user_id`, `open_main_menu` — сборка главного меню, `render_or_send` — `edit_text` или новое сообщение). Хендлеры не обращаются к приватным полям сервисов (`_user_id`, `_persist_sorted`): только `user_id` и `replace_rows`.
 - Порядок роутеров: общие команды ➔ ✨ AI Note ➔ заметки ➔ колонки. `ai_router` подключается только в `bot.register_routers`.
 - Парные точки входа (слэш-команда + inline-кнопка) — один хендлер с двумя декораторами и `event: types.Message | types.CallbackQuery`; для callback — `await ack_callback(event)` в начале. Не объединять `cb_add_ai_source` (у него своё состояние `AiStates.wait_message`).
 
@@ -44,5 +44,6 @@ Telegram-бот заметок: `Python 3.13`, `aiogram 3.x`, `gspread`, `openai
 ## 5. Стандарты кода и тестов
 - `ruff` (`line-length = 88`, `E,F,I,W`), `ruff format`, `mypy` без ошибок (`tests/` исключён).
 - Ввод экранируется через `escape_html`; длинные сообщения — `send_parts`.
+- Пользовательские тексты (подсказки, алерты, подтверждения) — только константы `services/buttons.py`, тексты кнопок и `callback_data` — только `buttons`/`Cb`. Списки в `<code>` собирает `text_utils.code_list`.
 - Импорты полными именами (`from services import buttons`), константы без префиксов (`buttons.ADD_NOTE`).
 - Тесты офлайн на `FakeSheet`/`FakeMessage`; фикстуры и хелперы (`use_repo`, `use_service`, `callback`, `flat`, `message`) — только из `tests.conftest`; повторяющиеся кейсы — `@pytest.mark.parametrize`; `TEST.md` обновляется вместе с тестами.

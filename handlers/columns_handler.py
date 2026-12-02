@@ -17,20 +17,19 @@ from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
+from handlers.notes_common import column_service_of, write_user_id
 from services import buttons, keyboards
 from services.callback import Cb
 from services.sheets import RENAME_PROTECTED_HEADERS, ColumnService
 from services.telegram_io import (
     ack_callback,
     alert,
-    require_from_user,
     send_error_message,
     show_main_menu,
     status_message,
-    user_id_of,
     user_lock,
 )
-from services.text_utils import escape_html, with_min_width
+from services.text_utils import _numbered_lines, escape_html, with_min_width
 
 logger = logging.getLogger(__name__)
 
@@ -49,10 +48,7 @@ def _service(
     event: types.Message | types.CallbackQuery,
 ) -> ColumnService | None:
     """Сервис колонок листа пользователя события."""
-    user = require_from_user(event)
-    if user is None:
-        return None
-    return ColumnService(user.id)
+    return column_service_of(event)
 
 
 def _editable_columns(svc: ColumnService) -> list[tuple[int, str]]:
@@ -74,10 +70,7 @@ def _columns_text(columns: list[tuple[int, str]]) -> str:
     """Текст экрана: нумерованный список пользовательских колонок."""
     if not columns:
         return buttons.COLUMNS_PROMPT
-    lines = [
-        f"{position}. <code>{escape_html(name)}</code>"
-        for position, (_, name) in enumerate(columns, start=1)
-    ]
+    lines = _numbered_lines([name for _, name in columns])
     return buttons.COLUMNS_PROMPT + "\n\n" + "\n".join(lines)
 
 
@@ -111,7 +104,7 @@ async def _column_at(
     indexes = data.get("column_list") or []
     names = data.get("column_names") or []
     if not 0 <= position < len(indexes):
-        await alert(callback, "⚠️ This column no longer exists.")
+        await alert(callback, buttons.COLUMN_MISSING)
         return None
     name = str(names[position]) if position < len(names) else ""
     return int(indexes[position]), name
@@ -186,9 +179,9 @@ async def got_new_column_name(message: types.Message, state: FSMContext) -> None
     await state.clear()
     svc = _service(message)
     if svc is None or not name:
-        await status_message(message, "⚠️ Column name must not be empty.")
+        await status_message(message, buttons.COLUMN_NAME_EMPTY)
         return
-    user_id = user_id_of(message) or svc._user_id
+    user_id = write_user_id(message, svc)
     async with user_lock(user_id):
         try:
             await asyncio.to_thread(svc.add, name)
@@ -211,12 +204,12 @@ async def cb_column_delete(callback: types.CallbackQuery, state: FSMContext) -> 
     svc = _service(callback)
     if svc is None:
         return
-    user_id = user_id_of(callback) or svc._user_id
+    user_id = write_user_id(callback, svc)
     async with user_lock(user_id):
         try:
             await asyncio.to_thread(svc.delete, col_index)
         except ValueError as e:
-            await alert(callback, f"🔒 {e}")
+            await alert(callback, buttons.COLUMN_LOCKED.format(error=e))
             return
         except Exception as e:
             await send_error_message(callback, e)
@@ -239,11 +232,11 @@ async def cb_column_rename(callback: types.CallbackQuery, state: FSMContext) -> 
         return
     headers = await asyncio.to_thread(svc.headers)
     if not 1 <= col_index <= len(headers):
-        await alert(callback, "⚠️ This column no longer exists.")
+        await alert(callback, buttons.COLUMN_MISSING)
         return
     field = headers[col_index - 1]
     if field.strip().upper() in RENAME_PROTECTED_HEADERS:
-        await alert(callback, f"🔒 {field} is a service column.")
+        await alert(callback, buttons.COLUMN_FIXED.format(field=field))
         return
     await state.set_state(ColumnStates.wait_rename)
     await state.update_data(col_index=col_index)
@@ -264,14 +257,16 @@ async def got_renamed_column(message: types.Message, state: FSMContext) -> None:
     svc = _service(message)
     if svc is None or not col_index:
         return
-    user_id = user_id_of(message) or svc._user_id
+    user_id = write_user_id(message, svc)
     async with user_lock(user_id):
         try:
             await asyncio.to_thread(svc.rename, col_index, name)
             await status_message(message, buttons.NOTE_SAVED)
             await show_columns(message, state)
         except ValueError as e:
-            await status_message(message, f"🔒 {escape_html(str(e))}")
+            await status_message(
+                message, buttons.COLUMN_LOCKED.format(error=escape_html(str(e)))
+            )
         except Exception as e:
             await send_error_message(message, e)
 
@@ -287,10 +282,7 @@ def _ordered_text(columns: list[tuple[int, str]]) -> str:
     строка текущих номеров: пользователь меняет в ней цифры местами
     и отправляет обратно.
     """
-    lines = [
-        f"{position}. <code>{escape_html(name)}</code>"
-        for position, (_, name) in enumerate(columns, start=1)
-    ]
+    lines = _numbered_lines([name for _, name in columns])
     current = " ".join(str(number) for number in range(1, len(columns) + 1))
     body = "\n".join(lines)
     return f"{buttons.COLUMN_ORDER_PROMPT}\n\n{body}\n\nCopy: <code>{current}</code>"
@@ -310,7 +302,7 @@ async def cb_column_reorder(callback: types.CallbackQuery, state: FSMContext) ->
         await send_error_message(callback, e)
         return
     if len(columns) < 2:
-        await alert(callback, "⚠️ There is nothing to reorder yet.")
+        await alert(callback, buttons.COLUMN_NOTHING_TO_REORDER)
         return
     await state.set_state(ColumnStates.wait_order)
     await state.update_data(column_total=len(columns))
@@ -360,12 +352,14 @@ async def got_column_order(message: types.Message, state: FSMContext) -> None:
             buttons.COLUMN_ORDER_BAD_INPUT.format(low=1, high=total, example=example),
         )
         return
-    user_id = user_id_of(message) or svc._user_id
+    user_id = write_user_id(message, svc)
     async with user_lock(user_id):
         try:
             await asyncio.to_thread(svc.reorder_middle, order)
         except ValueError as e:
-            await status_message(message, f"⚠️ {escape_html(str(e))}")
+            await status_message(
+                message, buttons.COLUMN_LOCKED.format(error=escape_html(str(e)))
+            )
             return
         except Exception as e:
             await send_error_message(message, e)
@@ -378,7 +372,7 @@ async def got_column_order(message: types.Message, state: FSMContext) -> None:
 @router.message(StateFilter(ColumnStates))
 async def got_column_wrong_type(message: types.Message) -> None:
     """Не-текстовое сообщение (фото, стикер и др.) в состояниях ввода колонок."""
-    await status_message(message, "⚠️ Please send text.")
+    await status_message(message, buttons.SEND_TEXT)
 
 
 __all__ = [

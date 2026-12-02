@@ -4,6 +4,8 @@
 
 Модуль сам собирает ``wizard_router``. Карточку заметки открывает
 ``handlers.notes_handler.show_note`` (импорт внутри функций — без циклов).
+Главное меню берётся из ``notes_common.open_main_menu``, а список
+существующих источников форматирует ``text_utils.code_list``.
 """
 
 from __future__ import annotations
@@ -23,8 +25,10 @@ from handlers.notes_common import (
     NoteStates,
     clean_value,
     note_context,
+    open_main_menu,
     repo_of,
     row_of,
+    write_user_id,
 )
 from services import buttons, keyboards
 from services.callback import Cb, Cmd
@@ -34,10 +38,9 @@ from services.telegram_io import (
     send_error_message,
     show_main_menu,
     status_message,
-    user_id_of,
     user_lock,
 )
-from services.text_utils import escape_html, with_min_width
+from services.text_utils import code_list, escape_html, with_min_width
 
 logger = logging.getLogger(__name__)
 
@@ -87,8 +90,7 @@ async def ask_new_source(
         sources = []
     existing_block = ""
     if sources:
-        codes = ", ".join(f"<code>{escape_html(source)}</code>" for source in sources)
-        existing_block = f"Existing: {codes}\n"
+        existing_block = f"Existing: {code_list(sources)}\n"
 
     text = buttons.NEW_SOURCE_PROMPT.format(existing=f"{existing_block}\n")
     await show_main_menu(event, text, keyboards.new_source_cancel())
@@ -147,13 +149,13 @@ async def got_note_title(message: types.Message, state: FSMContext) -> None:
     title = (message.text or "").strip()
     await state.clear()
     if not source:
-        await status_message(message, "⚠️ Source is lost, start again.")
-        await _main_menu()(message)
+        await status_message(message, buttons.SOURCE_LOST_START)
+        await open_main_menu(message)
         return
     repo = repo_of(message)
     if repo is None:
         return
-    user_id = user_id_of(message) or repo._user_id
+    user_id = write_user_id(message, repo)
     async with user_lock(user_id):
         try:
             note_id = await asyncio.to_thread(repo.create, source, title)
@@ -267,10 +269,12 @@ async def _show_card(event: types.Message | types.CallbackQuery, note_id: str) -
 
 
 def _main_menu() -> Callable[..., Awaitable[None]]:
-    """Ленивый доступ к ``notes_handler.send_main_menu`` (без циклов)."""
-    from handlers.notes_handler import send_main_menu
+    """Ленивый доступ к ``notes_common.open_main_menu`` (без циклов).
 
-    return send_main_menu
+    Разрешается при каждом вызове: тесты и рантайм всегда берут актуальный
+    ``open_main_menu`` вместо закэшированной ссылки.
+    """
+    return open_main_menu
 
 
 @wizard_router.message(NoteStates.wizard_step, F.photo)
@@ -281,10 +285,10 @@ async def wizard_got_photo(message: types.Message, state: FSMContext) -> None:
         await state.clear()
         return
     if columns[step][1].strip().upper() != SCREEN_HEADER_UPPER:
-        await status_message(message, "⚠️ Please send text for this field.")
+        await status_message(message, buttons.SEND_TEXT_FIELD)
         return
     if not message.photo:
-        await status_message(message, "⚠️ Please send a photo.")
+        await status_message(message, buttons.SEND_PHOTO)
         return
     await _save_wizard_step(message, state, message.photo[-1].file_id)
 
@@ -321,7 +325,7 @@ async def _save_wizard_step(
     repo = repo_of(message)
     if repo is None:
         return
-    user_id = user_id_of(message) or repo._user_id
+    user_id = write_user_id(message, repo)
     async with user_lock(user_id):
         try:
             note_id = await asyncio.to_thread(
@@ -371,7 +375,7 @@ async def wizard_got_wrong_type(message: types.Message, state: FSMContext) -> No
     if columns[step][1].strip().upper() == SCREEN_HEADER_UPPER:
         await status_message(message, buttons.WIZARD_SCREEN_WRONG_TYPE)
     else:
-        await status_message(message, "⚠️ Please send text for this field.")
+        await status_message(message, buttons.SEND_TEXT_FIELD)
 
 
 # --- Кнопки мастера ---

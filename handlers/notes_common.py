@@ -3,25 +3,39 @@
 
 Модуль не содержит роутера: он собирает ``NoteStates`` и ``NoteContext`` и
 предоставляет хелперы, которыми пользуются ``notes_handler``,
-``wizard_handler`` и ``sources_handler``.
+``wizard_handler``, ``sources_handler`` и ``columns_handler``: ``repo_of``,
+``column_service_of``, ``open_main_menu``, ``write_user_id`` (ключ
+``user_lock``) и ``render_or_send`` (перерисовка сообщения кнопки вместо
+отправки нового).
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
+from typing import Any
 
 from aiogram import types
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.state import State, StatesGroup
 
 from services.sheets import (
+    ColumnService,
     Note,
     NoteRepository,
     screen_column_index,
     source_column_index,
     title_column_index,
 )
-from services.telegram_io import require_from_user
+from services.telegram_io import (
+    require_from_user,
+    send_parts,
+    show_main_menu,
+    user_id_of,
+)
 from services.text_utils import escape_html, note_card_text
+
+logger = logging.getLogger(__name__)
 
 #: Колонки, которые НЕЛЬЗЯ править текстом: ID — ключ записи,
 #: SCREEN — только через приём фото (в ней file_id Telegram).
@@ -103,6 +117,34 @@ def repo_of(
     return NoteRepository(user.id)
 
 
+def column_service_of(
+    event: types.Message | types.CallbackQuery,
+) -> ColumnService | None:
+    """Сервис колонок листа пользователя события (None, если нет from_user)."""
+    user = require_from_user(event)
+    if user is None:
+        return None
+    return ColumnService(user.id)
+
+
+async def open_main_menu(event: types.Message | types.CallbackQuery) -> None:
+    """Главное меню: единственная точка сборки текста и клавиатуры.
+
+    Лениво импортирует ``buttons``/``keyboards``, чтобы модуль оставался
+    чистым набором хелперов (без роутеров и клавиатур на импорте).
+    """
+    from services import buttons, keyboards
+
+    await show_main_menu(event, buttons.MAIN_MENU_PROMPT, keyboards.main_menu())
+
+
+def write_user_id(
+    event: types.Message | types.CallbackQuery, owner: NoteRepository | ColumnService
+) -> int | None:
+    """Ключ ``user_lock``: ``user_id`` события, иначе — владелец листа."""
+    return user_id_of(event) or owner.user_id
+
+
 def source_of(headers: list[str], note: Note) -> str:
     """Источник заметки — нужен для возврата к списку и заголовка карточки."""
     return note.value(source_column_index(headers)).strip()
@@ -136,6 +178,41 @@ def write_note_cell(
 ) -> None:
     """Синхронно пишет значение в ячейку заметки (вызывать через to_thread)."""
     repo.update_cell_at(row_of(repo, note_id), col_index, value)
+
+
+async def render_or_send(
+    event: types.Message | types.CallbackQuery,
+    text: str,
+    markup: Any = None,
+    edit: bool = False,
+) -> None:
+    """Перерисовывает сообщение кнопки (``edit``) или отправляет новое.
+
+    Переключение страниц и возвраты должны менять то же сообщение, поэтому
+    правим его через ``edit_text`` с явным ``parse_mode="HTML"``. Отдельное
+    сообщение шлём только тогда, когда Telegram отказался править текущее
+    (``TelegramBadRequest``: текст не изменился, сообщение старше 48 часов,
+    слишком длинный текст и т.п.) — иначе пользователь видел бы дубли.
+    """
+    message = _callback_message(event) if edit else None
+    if message is not None:
+        try:
+            await message.edit_text(text, reply_markup=markup, parse_mode="HTML")
+            return
+        except TelegramBadRequest as e:
+            logger.debug("Could not edit message: %s", e)
+    await send_parts(event, text, markup)
+
+
+def _callback_message(event: types.Message | types.CallbackQuery) -> Any:
+    """Сообщение кнопки (None у обычного сообщения).
+
+    Читается через ``getattr``: у двойников в тестах это обычный объект,
+    а не pydantic-модель aiogram, поэтому ``isinstance`` не годится.
+    """
+    if not hasattr(event, "message"):
+        return None
+    return getattr(event, "message", None)
 
 
 def clean_value(text: str | None) -> str:

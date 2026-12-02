@@ -1,22 +1,24 @@
 """
 Хендлеры источников: добавление, нумерованный список, заметки источника,
 переименование и удаление. Модуль сам собирает ``sources_router``.
+Единый экран источника и переключение страниц идут через
+``notes_common.render_or_send`` (перерисовка сообщения кнопки или новое).
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
 
 from aiogram import F, Router, types
-from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 
 from handlers.notes_common import (
     NoteStates,
     note_title,
+    render_or_send,
     repo_of,
+    write_user_id,
 )
 from handlers.wizard_handler import ask_note_title
 from services import buttons, keyboards
@@ -29,10 +31,10 @@ from services.telegram_io import (
     send_parts,
     show_main_menu,
     status_message,
-    user_id_of,
     user_lock,
 )
 from services.text_utils import (
+    _numbered_lines,
     escape_html,
     note_card_lines,
     notes_digest_text,
@@ -205,18 +207,18 @@ async def got_new_source(message: types.Message, state: FSMContext) -> None:
     """
     source = (message.text or "").strip()
     if not source:
-        await status_message(message, "⚠️ Source name must not be empty.")
+        await status_message(message, buttons.SOURCE_NAME_EMPTY)
         return
     await state.clear()
     repo = repo_of(message)
     if repo is None:
         return
-    user_id = user_id_of(message) or repo._user_id
+    user_id = write_user_id(message, repo)
     try:
         async with user_lock(user_id):
             added = await asyncio.to_thread(repo.add_source, source)
     except ValueError as e:
-        await status_message(message, f"⚠️ {e}")
+        await status_message(message, buttons.WARNING.format(error=e))
         return
     except Exception as e:
         await send_error_message(message, e)
@@ -269,47 +271,12 @@ async def show_source_screen(
         return
     page_notes, start, page = keyboards.page_slice(notes, page)
     note_ids = [note.note_id for note in notes]
-    await _render(
+    await render_or_send(
         event,
         _source_screen_text(source, page_notes, headers, start),
         keyboards.source_actions(index, note_ids, source, page, len(notes)),
         edit=edit,
     )
-
-
-async def _render(
-    event: types.Message | types.CallbackQuery,
-    text: str,
-    markup,
-    edit: bool = False,
-) -> None:
-    """Перерисовывает сообщение кнопки (``edit``) или отправляет новое.
-
-    Переключение страницы должно менять то же сообщение, поэтому правим его
-    через ``edit_text`` с явным ``parse_mode="HTML"``. Отдельное сообщение
-    отправляем только тогда, когда Telegram отказался править текущее
-    (``TelegramBadRequest``: текст не изменился, сообщение старше 48 часов,
-    слишком длинный текст и т.п.) — иначе пользователь видел бы дубли.
-    """
-    message = _callback_message(event) if edit else None
-    if message is not None:
-        try:
-            await message.edit_text(text, reply_markup=markup, parse_mode="HTML")
-            return
-        except TelegramBadRequest as e:
-            logger.debug("Could not edit message: %s", e)
-    await send_parts(event, text, markup)
-
-
-def _callback_message(event: types.Message | types.CallbackQuery) -> Any:
-    """Сообщение кнопки (None у обычного сообщения).
-
-    Читается через ``getattr``: у двойников в тестах это обычный объект,
-    а не pydantic-модель aiogram, поэтому ``isinstance`` не годится.
-    """
-    if not hasattr(event, "message"):
-        return None
-    return getattr(event, "message", None)
 
 
 def _index_in(sources: list[str], source: str) -> int | None:
@@ -332,10 +299,7 @@ def _source_screen_text(
     head = buttons.SOURCE_MANAGE_PROMPT.format(source=escape_html(source))
     if not notes:
         return with_min_width(head)
-    lines = [
-        f"{position}. <code>{escape_html(note_title(note, headers))}</code>"
-        for position, note in enumerate(notes, start=start)
-    ]
+    lines = _numbered_lines([note_title(note, headers) for note in notes], start=start)
     return with_min_width(head + "\n" + "\n".join(lines))
 
 
@@ -400,7 +364,7 @@ async def _send_all_notes(
     markup = keyboards.source_notes_back(
         index, [note.note_id for note in notes], source, page, len(notes)
     )
-    await _render(event, text, markup, edit=edit)
+    await render_or_send(event, text, markup, edit=edit)
 
 
 @sources_router.callback_query(F.data.startswith(f"{Cb.SRC_ALL_NOTES}:"))
@@ -510,17 +474,17 @@ async def got_renamed_source(message: types.Message, state: FSMContext) -> None:
         await show_sources_manage(event=message, repo=repo, state=state)
         return
     if not new_source:
-        await status_message(message, "⚠️ Source name must not be empty.")
+        await status_message(message, buttons.SOURCE_NAME_EMPTY)
         await show_sources_manage(event=message, repo=repo, state=state)
         return
-    user_id = user_id_of(message) or repo._user_id
+    user_id = write_user_id(message, repo)
     try:
         async with user_lock(user_id):
             updated = await asyncio.to_thread(
                 repo.rename_source, old_source, new_source
             )
     except ValueError as e:
-        await status_message(message, f"⚠️ {e}")
+        await status_message(message, buttons.WARNING.format(error=e))
         await show_sources_manage(event=message, repo=repo, state=state)
         return
     except Exception as e:
@@ -565,7 +529,7 @@ async def cb_source_delete_confirm(
     repo = repo_of(callback)
     if repo is None:
         return
-    user_id = user_id_of(callback) or repo._user_id
+    user_id = write_user_id(callback, repo)
     try:
         async with user_lock(user_id):
             deleted = await asyncio.to_thread(repo.delete_source, source)
