@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NoReturn
 
 import pytest
 
@@ -13,12 +14,9 @@ from handlers import ai_note_handler, columns_handler, notes_handler
 from services import buttons, keyboards, sheets
 from services.callback import Cb
 from services.sheets import ID_HEADER, NoteRepository
-from tests.conftest import callback, flat, message
+from tests.conftest import UseRepo, callback, flat, message
 from tests.factories import note_row, repo_for, rows_by_header
-from tests.fakes import FakeMessage, FakeState
-
-#: Фикстура ``use_repo`` из ``tests.conftest``.
-UseRepo = Callable[[NoteRepository], NoteRepository]
+from tests.fakes import FakeMessage, FakeState, FakeUser
 
 
 def test_register_routers_wiring() -> None:
@@ -93,12 +91,14 @@ def test_cmd_help_answers_html_with_back_button() -> None:
     assert state.state is None
 
 
-# --- /help: ошибки отправки ---
+# --- /help и /table: ошибки отправки ---
 
 
-def test_cmd_help_reports_answer_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Сбой отправки справки уходит в send_error_message, а не в лог aiogram."""
-    help_message = message("/help")
+def _break_answer(target: Any, monkeypatch: pytest.MonkeyPatch) -> list[Exception]:
+    """Подменяет ``answer`` на сбойный и возвращает журнал ошибок.
+
+    Сбой отправки уходит в ``send_error_message``, а не в лог aiogram.
+    """
     failures: list[Exception] = []
 
     async def _broken_answer(
@@ -109,10 +109,28 @@ def test_cmd_help_reports_answer_error(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _error(target: Any, error: Exception) -> None:
         failures.append(error)
 
-    monkeypatch.setattr(help_message, "answer", _broken_answer)
+    monkeypatch.setattr(target, "answer", _broken_answer)
     monkeypatch.setattr(bot, "send_error_message", _error)
+    return failures
 
-    asyncio.run(bot.cmd_help(help_message, FakeState()))
+
+@pytest.mark.parametrize(
+    ("command", "patch_admin"), [("/help", None), ("/table", True)]
+)
+def test_command_reports_answer_error(
+    command: str, patch_admin: bool | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """«/help» и «/table»: сбой отправки виден через send_error_message."""
+    if patch_admin is not None:
+        monkeypatch.setattr(bot, "is_admin", lambda user_id: patch_admin)
+    target = message(command, user_id=7)
+    failures = _break_answer(target, monkeypatch)
+
+    asyncio.run(
+        getattr(bot, {"/help": "cmd_help", "/table": "cmd_table"}[command])(
+            target, FakeState()
+        )
+    )
 
     assert [str(error) for error in failures] == ["Simulated Telegram failure"]
 
@@ -126,10 +144,12 @@ def test_cmd_start_registers_sheets_and_opens_menu(
     """/start создаёт вкладки пользователя (в потоке) и открывает главное меню."""
     repo, _ = repo_for()
     use_repo(repo)
-    registered: list[Any] = []
+    registered: list[FakeUser] = []
+    threads: list[int] = []
 
-    def _setup(from_user: Any) -> str:
+    def _setup(from_user: FakeUser) -> str:
         registered.append(from_user)
+        threads.append(threading.get_ident())
         return f"Notes_{from_user.id}"
 
     monkeypatch.setattr(bot, "setup_user_sheets", _setup)
@@ -140,6 +160,8 @@ def test_cmd_start_registers_sheets_and_opens_menu(
     asyncio.run(bot.cmd_start(start_message, state))
 
     assert [user.id for user in registered] == [42]
+    # Медленный вызов Google API выполняется вне event loop: не в главном потоке.
+    assert all(t != threading.main_thread().ident for t in threads)
     assert state.state is None
     assert [sent["text"] for sent in start_message.sent] == [buttons.MAIN_MENU_PROMPT]
 
@@ -151,7 +173,7 @@ def test_cmd_start_reports_setup_error(
     repo, _ = repo_for()
     use_repo(repo)
 
-    def _broken(from_user: Any) -> str:
+    def _broken(from_user: FakeUser) -> str:
         raise RuntimeError("Simulated Sheets failure")
 
     monkeypatch.setattr(bot, "setup_user_sheets", _broken)
@@ -213,28 +235,6 @@ def test_cmd_table_ignores_event_without_user() -> None:
     asyncio.run(bot.cmd_table(table_message, FakeState()))
 
     assert table_message.sent == []
-
-
-def test_cmd_table_reports_answer_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Ошибка отправки ссылки уходит в send_error_message вместо тишины."""
-    monkeypatch.setattr(bot, "is_admin", lambda user_id: True)
-    table_message = message("/table", user_id=7)
-    failures: list[Exception] = []
-
-    async def _broken_answer(
-        text: str, reply_markup: Any = None, **kwargs: Any
-    ) -> FakeMessage:
-        raise RuntimeError("Simulated Telegram failure")
-
-    async def _error(target: Any, error: Exception) -> None:
-        failures.append(error)
-
-    monkeypatch.setattr(table_message, "answer", _broken_answer)
-    monkeypatch.setattr(bot, "send_error_message", _error)
-
-    asyncio.run(bot.cmd_table(table_message, FakeState()))
-
-    assert [str(error) for error in failures] == ["Simulated Telegram failure"]
 
 
 # --- Навигация: back_to_main и «🔄 Sync» ---
@@ -339,6 +339,25 @@ def test_sync_reports_read_error(
     assert texts[-1] == buttons.MAIN_MENU_PROMPT
 
 
+def test_cb_sync_reports_read_error(
+    use_repo: UseRepo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """«🔄 Sync»: ошибка чтения видна, а меню всё равно открыто."""
+    repo, _ = _prepare_sync(use_repo, monkeypatch, user_id=1)
+
+    def _broken() -> list[list[str]]:
+        raise RuntimeError("Simulated Sheets failure")
+
+    monkeypatch.setattr(repo, "all_values", _broken)
+    sync_callback = callback(Cb.SYNC, user_id=1)
+
+    asyncio.run(bot.sync_notes(sync_callback, FakeState()))
+
+    texts = [sent["text"] for sent in sync_callback.message.sent]
+    assert any("Simulated Sheets failure" in text for text in texts)
+    assert texts[-1] == buttons.MAIN_MENU_PROMPT
+
+
 # --- Запуск ---
 
 
@@ -393,7 +412,7 @@ def test_start_health_server_runs_target_in_thread(
 def test_setup_bot_fails_without_token(monkeypatch: pytest.MonkeyPatch) -> None:
     """Невалидный BOT_TOKEN останавливает запуск до старта polling."""
 
-    def _no_bot() -> Any:
+    def _no_bot() -> NoReturn:
         raise RuntimeError("Environment variable BOT_TOKEN is not set.")
 
     monkeypatch.setattr(bot, "get_bot", _no_bot)

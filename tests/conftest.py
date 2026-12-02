@@ -16,6 +16,9 @@ from tests.fakes import FakeCallback, FakeMessage
 
 #: Имена модулей с собственной ссылкой ``repo_of``. Берём модули через
 #: ``sys.modules``: так подмена находит и реэкспорт в ``notes_handler``.
+#: Тип фикстуры ``use_repo``: принимает репозиторий, возвращает его же.
+UseRepo = Callable[[NoteRepository], NoteRepository]
+
 _REPO_MODULES = (
     "handlers.notes_common",
     "handlers.notes_handler",
@@ -84,6 +87,7 @@ def flat(markup: Any) -> list[Any]:
 
 __all__ = [
     "Cb",
+    "UseRepo",
     "callback",
     "escape_html",
     "flat",
