@@ -39,72 +39,45 @@ def test_pad_row_fills_short_rows() -> None:
 # --- Сортировка ---
 
 
-def test_sort_notes_by_source_then_title() -> None:
-    """Сортировка: сначала SOURCE (без регистра), затем TITLE (без регистра)."""
+def test_sort_orders_rows_by_source_then_title() -> None:
+    """Сортировка: SOURCE, затем TITLE без регистра и пробелов по краям.
+
+    Шапка всегда остаётся первой строкой; значения не переписываются —
+    меняется только порядок строк. Физический порядок листа совпадает
+    с `list_notes()`: ключ один — `(source.lower(), title.lower())`.
+    """
     rows = [
         note_row("3", "twitter", "beta"),
         note_row("1", "Instagram", "Zulu"),
         note_row("2", "instagram", "alpha"),
         note_row("4", "Blog", "Gamma"),
-    ]
-    repo, sheet = repo_for(rows)
-
-    repo.sort_notes()
-
-    data = rows_by_header(sheet)
-    assert [row[ID_HEADER] for row in data] == ["4", "2", "1", "3"]
-    assert [row[SOURCE_HEADER] for row in data] == [
-        "Blog",
-        "instagram",
-        "Instagram",
-        "twitter",
-    ]
-    assert data[0][TITLE_HEADER] == "Gamma"
-
-
-def test_sort_keeps_header_on_top() -> None:
-    """Шапка всегда остаётся первой строкой."""
-    repo, sheet = repo_for([note_row("1", "B", "x"), note_row("2", "A", "y")])
-
-    repo.sort_notes()
-
-    assert sheet.rows[0] == NOTES_HEADERS
-
-
-def test_sort_notes_ignores_edge_spaces_and_case() -> None:
-    """Пробелы по краям и регистр SOURCE/TITLE не влияют на порядок строк.
-
-    Физический порядок листа совпадает с `list_notes()`: и тот и другой
-    используют один ключ `(source.lower(), title.lower())`.
-    """
-    rows = [
-        note_row("1", "  youtube  ", "  mango "),
-        note_row("2", " Blog", " Zebra "),
-        note_row("3", "blog ", "  apple"),
-        note_row("4", "Blog", "Banana"),
+        note_row("6", "  youtube  ", "  mango "),
+        note_row("7", " Blog", " Zebra "),
+        note_row("8", "blog ", "  apple"),
+        note_row("9", "Blog", "Banana"),
         note_row("5", "  article", "  kiwi"),
     ]
     repo, sheet = repo_for(rows)
 
     repo.sort_notes()
 
+    assert sheet.rows[0] == NOTES_HEADERS
     data = rows_by_header(sheet)
-    assert [row[ID_HEADER] for row in data] == ["5", "3", "4", "2", "1"]
+    ids = ["5", "8", "9", "4", "7", "2", "1", "3", "6"]
+    assert [row[ID_HEADER] for row in data] == ids
     # Значения не переписываются — только порядок строк.
     assert [row[SOURCE_HEADER] for row in data] == [
         "  article",
         "blog ",
         "Blog",
+        "Blog",
         " Blog",
+        "instagram",
+        "Instagram",
+        "twitter",
         "  youtube  ",
     ]
-    assert [note.note_id for note in repo.list_notes()] == [
-        "5",
-        "3",
-        "4",
-        "2",
-        "1",
-    ]
+    assert [note.note_id for note in repo.list_notes()] == ids
 
 
 def test_short_rows_are_padded_to_header_width() -> None:
@@ -267,35 +240,37 @@ def test_find_by_title(query: str, expected_ids: list[str]) -> None:
 # --- Автозаполнение ID для ручных строк ---
 
 
-def test_manual_row_without_id_gets_generated_id() -> None:
-    """Строка, вписанная руками (SOURCE/TITLE без ID), получает ID в таблицу."""
-    repo, sheet = repo_for([["", "Blog", "Manual", "", "", "", ""]])
+@pytest.mark.parametrize(
+    "titles",
+    [
+        pytest.param(["Manual"], id="single-row"),
+        pytest.param(["First", "Second"], id="batch"),
+    ],
+)
+def test_manual_rows_get_generated_ids(titles: list[str]) -> None:
+    """Ручные строки (SOURCE/TITLE без ID) получают ID одним batch_update.
+
+    ID записывается в колонку A каждой строки, читается через `repo`
+    и виден в списке источника (путь чтения для кнопок).
+    """
+    repo, sheet = repo_for([["", "Blog", title, "", "", "", ""] for title in titles])
 
     notes = repo.list_notes()
+    by_title = {note.title: note.note_id for note in notes}
 
-    assert len(notes) == 1
-    generated = notes[0].note_id
-    assert generated
-    # ID записан в колонку A и читается через repo.
-    assert sheet.rows[1][0] == generated and repo.get(generated) is not None
-
-
-def test_manual_rows_batch_update_writes_all_ids() -> None:
-    """Несколько ручных строк получают ID одним batch_update."""
-    repo, sheet = repo_for(
-        [
-            ["", "Blog", "First", "", "", "", ""],
-            ["", "Blog", "Second", "", "", "", ""],
-        ]
+    assert sorted(by_title) == sorted(titles)
+    assert all(by_title[title] for title in titles)
+    for index, title in enumerate(titles, start=1):
+        generated = by_title[title]
+        # ID записан в колонку A и читается через repo.
+        assert sheet.rows[index][0] == generated
+        assert repo.get(generated) is not None
+    # Такой же список отдаёт и чтение по источнику.
+    listed = repo.list_by_source("blog")
+    assert sorted(note.note_id for note in listed) == sorted(by_title.values())
+    assert all(
+        note.note_id == sheet.rows[index][0] for index, note in enumerate(listed, 1)
     )
-
-    notes = repo.list_notes()
-
-    assert len(notes) == 2
-    # Список отсортирован по TITLE, поэтому ID сопоставляем по заголовку.
-    ids = {(note.source, note.title): note.note_id for note in notes}
-    assert sheet.rows[1][0] == ids[("Blog", "First")]
-    assert sheet.rows[2][0] == ids[("Blog", "Second")]
 
 
 def test_ensure_missing_ids_handles_batch_update_error() -> None:
@@ -312,16 +287,6 @@ def test_ensure_missing_ids_handles_batch_update_error() -> None:
     assert notes[0].note_id  # ID сгенерирован в памяти
 
 
-def test_manual_row_without_id_is_found_when_listing_source() -> None:
-    """Такая заметка видна и в списке источника (путь чтения для кнопок)."""
-    repo, sheet = repo_for([["", "Blog", "Manual", "", "", "", ""]])
-
-    notes = repo.list_by_source("blog")
-
-    assert len(notes) == 1 and sheet.rows[1][0]
-    assert notes[0].note_id == sheet.rows[1][0]
-
-
 def test_empty_row_gets_no_id() -> None:
     """Полностью пустая строка так и остаётся без ID."""
     repo, sheet = repo_for([["", "", "", "", "", "", ""]])
@@ -333,16 +298,35 @@ def test_empty_row_gets_no_id() -> None:
 # --- Пустой источник-болванка ---
 
 
-def test_add_source_creates_blank_row_without_id() -> None:
-    """add_source создаёт строку с одним SOURCE: 0 заметок и без ID."""
-    repo, sheet = repo_for([])
+def test_blank_source_lifecycle() -> None:
+    """Полный цикл болванки: создание, чтение, переименование, удаление.
 
+    `add_source` создаёт строку с одним SOURCE (без ID и TITLE), она
+    не считается заметкой, а `rename_source` и `delete_source` её
+    находят и обрабатывают вместе с источником.
+    """
+    repo, sheet = repo_for([note_row("1", "Blog", "a")])
+
+    # Создание: 0 заметок, строка без ID и TITLE.
     assert repo.add_source("Podcast") is True
+    assert repo.list_sources_with_counts() == [("Blog", 1), ("Podcast", 0)]
+    assert repo.list_sources() == ["Blog", "Podcast"]
+    assert [note.note_id for note in repo.list_notes()] == ["1"]
+    assert sheet.rows[2][:3] == ["", "Podcast", ""]
 
-    assert repo.list_sources_with_counts() == [("Podcast", 0)]
-    assert repo.list_sources() == ["Podcast"] and repo.list_notes() == []
-    # Болванка: только SOURCE, без ID и TITLE.
-    assert sheet.rows[1][:3] == ["", "Podcast", ""]
+    # Чтение: болванка не попадает в списки заметок.
+    assert [note.note_id for note in repo.list_by_source("Blog")] == ["1"]
+    assert [note.note_id for note in repo.list_by_source("Podcast")] == []
+
+    # Переименование: болванка переименовывается вместе с источником.
+    assert repo.rename_source("podcast", "Radio") == 0
+    assert repo.list_sources() == ["Blog", "Radio"]
+    assert sheet.rows[2][1] == "Radio"
+
+    # Удаление: болванка удаляется вместе с источником.
+    assert repo.delete_source("Radio") == 0
+    assert repo.list_sources() == ["Blog"]
+    assert len(sheet.rows) == 2
 
 
 def test_add_source_is_case_insensitive_and_idempotent() -> None:
@@ -396,28 +380,6 @@ def test_create_fills_blank_source_row() -> None:
     assert sheet.rows[1][:3] == [note_id, "podcast", "First"]
     assert repo.list_sources_with_counts() == [("podcast", 1)]
     assert [note.note_id for note in repo.list_by_source("Podcast")] == [note_id]
-
-
-def test_blank_source_is_not_listed_as_note() -> None:
-    """list_by_source пропускает болванку и видит только реальные заметки."""
-    repo, _ = repo_for([note_row("1", "Blog", "a")])
-    repo.add_source("Blog")
-
-    notes = repo.list_by_source("Blog")
-
-    assert [note.note_id for note in notes] == ["1"]
-
-
-def test_rename_and_delete_source_include_blank_rows() -> None:
-    """Болванка переименовывается и удаляется вместе с источником."""
-    repo, _ = repo_for([])
-    repo.add_source("Podcast")
-
-    assert repo.rename_source("podcast", "Radio") == 0
-    assert repo.list_sources() == ["Radio"]
-
-    assert repo.delete_source("Radio") == 0
-    assert repo.list_sources() == []
 
 
 # --- Переименование и удаление источника ---

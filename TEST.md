@@ -26,9 +26,7 @@ pytest tests -m "not integration" -q
 
 | Тест | Проверяемое правило |
 | --- | --- |
-| `test_sort_notes_by_source_then_title` | Лист сортируется по SOURCE, затем по TITLE, без учёта регистра. |
-| `test_sort_notes_ignores_edge_spaces_and_case` | `sort_notes` (как и `list_notes`) ключ — `(source, title)` без регистра и пробелов по краям: физический порядок строк совпадает со списком. |
-| `test_sort_keeps_header_on_top` | Шапка всегда остаётся первой строкой листа. |
+| `test_sort_orders_rows_by_source_then_title` | Шапка остаётся первой строкой; строки сортируются по SOURCE, затем по TITLE без учёта регистра и пробелов по краям; физический порядок совпадает со `list_notes()`, значения не переписываются. |
 | `test_short_rows_are_padded_to_header_width` | Короткая строка не ломает сортировку и карточку. |
 
 ### Создание заметок
@@ -60,23 +58,19 @@ pytest tests -m "not integration" -q
 
 | Тест | Проверяемое правило |
 | --- | --- |
-| `test_manual_row_without_id_gets_generated_id` | Ручная строка (SOURCE+TITLE без ID) получает сгенерированный ID в таблицу. |
-| `test_manual_rows_batch_update_writes_all_ids` | Несколько ручных строк получают ID одним `batch_update`. |
+| `test_manual_rows_get_generated_ids` | Ручные строки (SOURCE+TITLE без ID), одна и несколько (`parametrize`): ID записывается в колонку A, читается через `repo` и виден в `list_by_source` (кнопки работают). |
 | `test_ensure_missing_ids_handles_batch_update_error` | Ошибка сети в `batch_update` не роняет чтение карточки. |
-| `test_manual_row_without_id_is_found_when_listing_source` | Такая заметка видна в списке источника (кнопки работают). |
 | `test_empty_row_gets_no_id` | Полностью пустая строка остаётся без ID. |
 
 ### Источник-болванка
 
 | Тест | Проверяемое правило |
 | --- | --- |
-| `test_add_source_creates_blank_row_without_id` | Источник добавляется строкой с одним SOURCE и 0 заметок. |
+| `test_blank_source_lifecycle` | Цикл болванки: `add_source` создаёт строку с одним SOURCE (0 заметок, без ID/TITLE), болванка не попадает в `list_by_source`, `rename_source` и `delete_source` её переименовывают и удаляют вместе с источником. |
 | `test_add_source_is_case_insensitive_and_idempotent` | Повторное добавление в другом регистре ничего не меняет. |
 | `test_source_name_validation_rejects_empty_only` | Пустое имя — `ValueError`, а `:` в имени источника разрешён (`Resepies: Breakfast` создаётся и попадает в список). |
 | `test_rename_source_keeps_colon_in_name` | Переименование в имя с `:` меняет все строки, а `list_by_source` находит по нему заметки. |
 | `test_create_fills_blank_source_row` | Первая заметка заполняет болванку вместо дубликата. |
-| `test_blank_source_is_not_listed_as_note` | Болванка не считается заметкой в списке источника. |
-| `test_rename_and_delete_source_include_blank_rows` | Болванка переименовывается и удаляется вместе с источником. |
 
 ### Переименование и удаление источника
 
@@ -298,10 +292,8 @@ async-клиент не годится. Сценарии собираются х
 
 | Тест | Проверяемое правило |
 | --- | --- |
-| `test_ai_service_builds_three_step_cascade` | `ai_service()` с тремя ключами: ступени `Google AI Studio ➔ OpenRouter ➔ Cohere`, клиенты — `OpenAI(max_retries=0)` с их base_url; без `AI_MODEL` модели Google — встроенный список, у OpenRouter — `openrouter/free`, у Cohere — `command-*`. |
-| `test_ai_service_skips_backups_without_keys` | Без ключей резервов остаётся только Google; без единого ключа — `RuntimeError` (`has_ai_key`). |
-| `test_text_cascade_google_then_openrouter` | Текст: Google ответил `404` (`RuntimeError` с текстом статуса, как в фейках/обёртках провайдеров) — разбор уходит в OpenRouter, `model_name` = `OpenRouter/openrouter/free`. |
-| `test_text_cascade_falls_back_to_cohere` | Текст: Google `429` и OpenRouter `401` — черновик собирает Cohere с первой `command-*` моделью. |
+| `test_ai_service_chain_builds_providers` | Сборка каскада по наличным ключам (`parametrize`): все три ➔ `Google ➔ OpenRouter ➔ Cohere`, только Google ➔ только Google, без ключей ➔ `RuntimeError` (`has_ai_key`). Проверяет дефолтные base_url/модели, клиенты `OpenAI(max_retries=0)`, у Google без `AI_MODEL` — встроенный список и Vision-модели. |
+| `test_text_cascade_moves_to_next_provider` | Текст (`parametrize`): отказ ступени (`RuntimeError` со статусом) — Google ➔ OpenRouter, Google+OpenRouter ➔ Cohere; `model_name` = `OpenRouter/openrouter/free` или `Cohere/<первая command-модель>`. |
 | `test_invalid_json_tries_next_model_within_provider` | Невалидный JSON для текста — без падения: явные `fallbacks = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")`, `calls` проходит по `["first-model", *fallbacks]`. |
 | `test_split_models_merges_primary_and_fallbacks` | `split_models`: основная модель + запасные (без потерь), список через `,`/`;`/пробелы, без дублей, только fallback и пусто. |
 
@@ -312,16 +304,16 @@ async-клиент не годится. Сценарии собираются х
 | Тест | Проверяемое правило |
 | --- | --- |
 | `test_get_ai_prompt_reads_service_row` | `get_ai_prompt`: строка `AI_PROMT` по TITLE/SOURCE, текст из DESCRIPTION (иначе — пусто). |
-| `test_without_key_main_menu_still_works` | «✨ AI Note» есть в главном меню; без ключей бот работает, основная ступень — `https://generativelanguage.googleapis.com/v1beta/openai/` с пустой `AI_MODEL`, резервы — OpenRouter (`openrouter/free`) и Cohere (`command-*`); `has_ai_key()` — False. |
+| `test_without_key_main_menu_still_works` | «✨ AI Note» есть в главном меню; без ключей бот работает (`has_ai_key()` — False). |
 | `test_ai_client_returns_sync_client` | `ai_client()` берёт синхронный `openai.OpenAI` (не `AsyncOpenAI`) и передаёт ключ, `AI_BASE_URL`, `max_retries=0` и таймаут: `parse` не получает корутину, а повторы делает каскад. |
-| `test_ai_client_requires_key` | Без `AI_API_KEY` клиент не создаётся — `RuntimeError`. |
 
 ### Сценарий
 
 | Тест | Проверяемое правило |
 | --- | --- |
 
-| `test_ai_note_entry_points_share_scenario` | «/ai_note» и «✨ AI Note» — один хендлер `start_ai_note`: одинаковый экран и состояние для ключа Google, **только резервного** `BACKUP_AI_API_KEY` и без ключей вовсе (`.env` изолирован, `has_ai_key` следует параметру). |
+| `test_ai_note_entry_points_share_scenario` | Smoke: «/ai_note» и «✨ AI Note» приводят к одному хендлеру `start_ai_note` — экран `AI_NOTE_PROMPT` и состояние `wait_message`.
+| `test_ai_note_entry_points_explain_missing_key` | Без единого ключа (даже если задан резервный) обе точки входа отвечают `AI_NO_KEY` и не входят в состояние ожидания. |
 | `test_ai_note_draft_from_text_then_save` | Текст → статус анализа → «✨ AI Draft» с кнопками → «✅ Save» пишет поля и открывает карточку; строка ищется по `TITLE`. |
 | `test_ai_note_follows_renamed_and_new_columns` | `DESCRIPTION` ➔ `SUMMARY` и новая `SALARY`: попадают в системный промпт, предпросмотр и соответствующие колонки листа. |
 | `test_ai_note_photo_saves_file_id_into_screen` | Фото разбирается, при сохранении `file_id` самого большого размера попадает в SCREEN. |

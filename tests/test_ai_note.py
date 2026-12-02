@@ -189,34 +189,16 @@ def test_without_key_main_menu_still_works(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Главное меню содержит ✨ AI Note, пустые ключи его не ломают."""
+    for name in (
+        "AI_API_KEY",
+        "BACKUP_AI_API_KEY",
+        "BACKUP2_AI_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
     texts = [button.text for button in flat(keyboards.main_menu())]
 
     assert buttons.AI_NOTE in texts
-    for name in (
-        "AI_API_KEY",
-        "AI_BASE_URL",
-        "AI_MODEL",
-        "BACKUP_AI_API_KEY",
-        "BACKUP_AI_BASE_URL",
-        "BACKUP_AI_MODEL",
-        "BACKUP2_AI_API_KEY",
-        "BACKUP2_AI_BASE_URL",
-        "BACKUP2_AI_MODEL",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    # Основная ступень — Google AI Studio; пустая модель = встроенный каскад.
-    assert ai_api_key() == ""
-    assert ai_base_url() == DEFAULT_AI_BASE_URL
-    assert DEFAULT_AI_BASE_URL == (
-        "https://generativelanguage.googleapis.com/v1beta/openai/"
-    )
-    assert ai_model() == DEFAULT_AI_MODEL == ""
-    # Резервы по умолчанию: OpenRouter ➔ Cohere.
-    assert backup_ai_api_key() == "" and backup2_ai_api_key() == ""
-    assert backup_ai_base_url() == DEFAULT_BACKUP_BASE_URL
-    assert backup_ai_model() == DEFAULT_BACKUP_MODEL == "openrouter/free"
-    assert backup2_ai_base_url() == DEFAULT_BACKUP2_BASE_URL
-    assert backup2_ai_model() == ",".join(DEFAULT_BACKUP2_MODELS)
     assert not has_ai_key()
 
 
@@ -251,14 +233,6 @@ def test_ai_client_returns_sync_client(monkeypatch: pytest.MonkeyPatch) -> None:
     # Повторы внутри SDK съели бы время: каскад сам переходит к след. модели.
     assert created["max_retries"] == 0
     assert created["timeout"] == ai_parser.MODEL_TIMEOUT
-
-
-def test_ai_client_requires_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Без AI_API_KEY клиент не создаётся — RuntimeError с понятным текстом."""
-    monkeypatch.setattr(ai_note_handler, "ai_api_key", lambda: "")
-
-    with pytest.raises(RuntimeError, match="AI_API_KEY"):
-        ai_note_handler.ai_client()
 
 
 @pytest.mark.parametrize(
@@ -387,105 +361,138 @@ def test_parse_keeps_only_known_columns_and_file_id(ai_client: UseAi) -> None:
 # --- Каскад провайдеров: Google AI Studio ➔ OpenRouter ➔ Cohere ---
 
 
-def test_ai_service_builds_three_step_cascade(
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [
+        pytest.param(
+            {
+                "AI_API_KEY": "google-key",
+                "BACKUP_AI_API_KEY": "openrouter-key",
+                "BACKUP2_AI_API_KEY": "cohere-key",
+            },
+            [PROVIDER_GOOGLE, PROVIDER_OPENROUTER, PROVIDER_COHERE],
+            id="three-keys",
+        ),
+        pytest.param(
+            {"AI_API_KEY": "google-key"},
+            [PROVIDER_GOOGLE],
+            id="google-only",
+        ),
+        pytest.param({}, [], id="without-keys"),
+    ],
+)
+def test_ai_service_chain_builds_providers(
     monkeypatch: pytest.MonkeyPatch,
+    keys: dict[str, str],
+    expected: list[str],
 ) -> None:
-    """Все три ключа: ai_service даёт каскад Google ➔ OpenRouter ➔ Cohere."""
+    """Сборка каскада по наличным ключам: все три ➔ только Google ➔ RuntimeError.
+
+    Ступень без ключа пропускается; без единого ключа `ai_service()` падает
+    с `RuntimeError` про `AI_API_KEY`. Клиенты — синхронные `OpenAI`
+    с `max_retries=0` и своим `base_url`; модели Google по умолчанию —
+    встроенный список, у резервов — свои модели.
+    """
     clients: list[dict[str, Any]] = []
 
     class _SyncClient:
-        """Подмена openai.OpenAI: запоминает аргументы и отдаёт себя."""
+        """Подмена openai.OpenAI (сеть не трогаем), запоминает аргументы."""
 
         def __init__(self, **kwargs: Any) -> None:
-            self.args = kwargs
             clients.append(kwargs)
 
     monkeypatch.setattr(openai, "OpenAI", _SyncClient)
-    monkeypatch.setenv("AI_API_KEY", "google-key")
-    monkeypatch.setenv("BACKUP_AI_API_KEY", "openrouter-key")
-    monkeypatch.setenv("BACKUP2_AI_API_KEY", "cohere-key")
+    for name in ("AI_API_KEY", "BACKUP_AI_API_KEY", "BACKUP2_AI_API_KEY"):
+        if name in keys:
+            monkeypatch.setenv(name, keys[name])
+        else:
+            monkeypatch.delenv(name, raising=False)
+    # Основная ступень — Google AI Studio; пустая модель = встроенный каскад.
     monkeypatch.delenv("AI_MODEL", raising=False)
 
+    assert ai_api_key() == keys.get("AI_API_KEY", "")
+    assert ai_base_url() == DEFAULT_AI_BASE_URL
+    assert DEFAULT_AI_BASE_URL == (
+        "https://generativelanguage.googleapis.com/v1beta/openai/"
+    )
+    assert ai_model() == DEFAULT_AI_MODEL == ""
+    assert backup_ai_api_key() == keys.get("BACKUP_AI_API_KEY", "")
+    assert backup2_ai_api_key() == keys.get("BACKUP2_AI_API_KEY", "")
+    assert backup_ai_base_url() == DEFAULT_BACKUP_BASE_URL
+    assert backup_ai_model() == DEFAULT_BACKUP_MODEL == "openrouter/free"
+    assert backup2_ai_base_url() == DEFAULT_BACKUP2_BASE_URL
+    assert backup2_ai_model() == ",".join(DEFAULT_BACKUP2_MODELS)
+
+    if not expected:
+        assert not has_ai_key()
+        with pytest.raises(RuntimeError, match="AI_API_KEY"):
+            ai_note_handler.ai_service()
+        return
+
+    assert has_ai_key()
     providers = ai_note_handler.ai_service().providers()
 
-    assert [provider.name for provider in providers] == [
-        PROVIDER_GOOGLE,
-        PROVIDER_OPENROUTER,
-        PROVIDER_COHERE,
-    ]
-    # Модели основной ступени — встроенный список: AI_MODEL не задан.
-    assert providers[0].models[: len(DEFAULT_FALLBACK_MODELS)] == (
-        DEFAULT_FALLBACK_MODELS
-    )
-    assert providers[0].vision_models == DEFAULT_VISION_MODELS
-    assert providers[1].models == (DEFAULT_BACKUP_MODEL,)
-    assert providers[2].models == DEFAULT_BACKUP2_MODELS
-    # Клиенты — синхронные OpenAI с max_retries=0 и своим base_url.
+    assert [provider.name for provider in providers] == expected
     assert [args["base_url"] for args in clients] == [
         DEFAULT_AI_BASE_URL,
         DEFAULT_BACKUP_BASE_URL,
         DEFAULT_BACKUP2_BASE_URL,
-    ]
+    ][: len(expected)]
     assert all(args["max_retries"] == 0 for args in clients)
+    google = providers[0]
+    assert google.models[: len(DEFAULT_FALLBACK_MODELS)] == DEFAULT_FALLBACK_MODELS
+    assert google.vision_models == DEFAULT_VISION_MODELS
+    if PROVIDER_OPENROUTER in expected:
+        assert providers[1].models == (DEFAULT_BACKUP_MODEL,)
+    if PROVIDER_COHERE in expected:
+        assert providers[-1].models == DEFAULT_BACKUP2_MODELS
 
 
-def test_ai_service_skips_backups_without_keys(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("mode", "expected_model"),
+    [
+        pytest.param(
+            "openrouter",
+            f"{PROVIDER_OPENROUTER}/{DEFAULT_BACKUP_MODEL}",
+            id="google-then-openrouter",
+        ),
+        pytest.param(
+            "cohere",
+            f"{PROVIDER_COHERE}/{DEFAULT_BACKUP2_MODELS[0]}",
+            id="google-openrouter-then-cohere",
+        ),
+    ],
+)
+def test_text_cascade_moves_to_next_provider(
+    ai_client: UseAi, mode: str, expected_model: str
 ) -> None:
-    """Без ключей резервов остаётся только Google; без любого ключа — RuntimeError."""
+    """Отказ ступени (RuntimeError со статусом) ➔ разбор на следующей ступени.
 
-    class _SyncClient:
-        """Подмена openai.OpenAI (сеть не трогаем)."""
-
-        def __init__(self, **kwargs: Any) -> None:
-            self.args = kwargs
-
-    monkeypatch.setattr(openai, "OpenAI", _SyncClient)
-    monkeypatch.setenv("AI_API_KEY", "google-key")
-    for name in ("BACKUP_AI_API_KEY", "BACKUP2_AI_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
-
-    assert [p.name for p in ai_note_handler.ai_service().providers()] == [
-        PROVIDER_GOOGLE
-    ]
-
-    monkeypatch.delenv("AI_API_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="AI_API_KEY"):
-        ai_note_handler.ai_service()
-
-
-def test_text_cascade_google_then_openrouter(ai_client: UseAi) -> None:
-    """Google не знает модели — разбор уходит в OpenRouter, имя в draft.model_name."""
+    `model_name` черновика показывает сработавшую пару.
+    """
     ai_client["error"] = "404: model not found"
-    openrouter, calls = _stub()
+    if mode == "openrouter":
+        openrouter, openrouter_calls = _stub()
+        providers = _providers(openrouter)
+    else:
+        openrouter, openrouter_calls = _stub(error="429: rate limit")
+        cohere, cohere_calls = _stub()
+        providers = _providers(openrouter, cohere)
 
     draft = AiNoteParser(
         _client(ai_client),
         "test-model",
         fallback_models=(),
-        providers=_providers(openrouter),
+        providers=providers,
     ).parse("Forwarded text")
 
     assert draft.title == "AI title"
-    assert draft.model_name == f"{PROVIDER_OPENROUTER}/{DEFAULT_BACKUP_MODEL}"
-    assert calls[0]["model"] == DEFAULT_BACKUP_MODEL
-
-
-def test_text_cascade_falls_back_to_cohere(ai_client: UseAi) -> None:
-    """Оба первых провайдера отказали — черновик собирает Cohere из своих моделей."""
-    ai_client["error"] = "429: rate limit"
-    openrouter, openrouter_calls = _stub(error="401: unauthorized")
-    cohere, cohere_calls = _stub()
-
-    draft = AiNoteParser(
-        _client(ai_client),
-        "test-model",
-        fallback_models=(),
-        providers=_providers(openrouter, cohere),
-    ).parse("Forwarded text")
-
-    assert draft.model_name == f"{PROVIDER_COHERE}/{DEFAULT_BACKUP2_MODELS[0]}"
-    assert openrouter_calls and cohere_calls[0]["model"] == DEFAULT_BACKUP2_MODELS[0]
+    assert draft.model_name == expected_model
+    if mode == "openrouter":
+        assert openrouter_calls[0]["model"] == DEFAULT_BACKUP_MODEL
+    else:
+        assert openrouter_calls
+        assert cohere_calls[0]["model"] == DEFAULT_BACKUP2_MODELS[0]
 
 
 def test_invalid_json_tries_next_model_within_provider(ai_client: UseAi) -> None:
@@ -779,28 +786,14 @@ def test_get_ai_prompt_reads_service_row(row: list[str], expected: str) -> None:
 # --- Сценарий ---
 
 
-@pytest.mark.parametrize(
-    "key_env",
-    ["AI_API_KEY", "BACKUP_AI_API_KEY", "none"],
-    ids=["google-key", "backup-key", "without-key"],
-)
 @pytest.mark.parametrize("via_command", [True, False], ids=["command", "button"])
 def test_ai_note_entry_points_share_scenario(
     use_repo: UseRepo,
     monkeypatch: pytest.MonkeyPatch,
-    key_env: str,
     via_command: bool,
 ) -> None:
     """«/ai_note» и «✨ AI Note» — один хендлер: один экран и одно состояние."""
-    has_key = key_env != "none"
-    # Ключ может жить и на резервной ступени: режим проверяем через
-    # has_ai_key(), а `.env` изолируем — остальные ключи удалены.
-    monkeypatch.setattr(ai_note_handler, "has_ai_key", lambda: has_key)
-    for name in ("AI_API_KEY", "BACKUP_AI_API_KEY", "BACKUP2_AI_API_KEY"):
-        if name == key_env:
-            monkeypatch.setenv(name, "test-key")
-        else:
-            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(ai_note_handler, "has_ai_key", lambda: True)
     repo, _ = repo_for([note_row("1", "Blog", "a")])
     use_repo(repo)
     state = FakeState()
@@ -809,10 +802,30 @@ def test_ai_note_entry_points_share_scenario(
     asyncio.run(ai_note_handler.start_ai_note(trigger, state))
 
     sent = trigger.sent if via_command else trigger.message.sent
-    expected = buttons.AI_NOTE_PROMPT if has_key else buttons.AI_NO_KEY
-    assert expected in sent[-1]["text"]
-    expected_state = ai_note_handler.AiStates.wait_message if has_key else None
-    assert state.state == expected_state
+    assert buttons.AI_NOTE_PROMPT in sent[-1]["text"]
+    assert state.state == ai_note_handler.AiStates.wait_message
+
+
+@pytest.mark.parametrize("via_command", [True, False], ids=["command", "button"])
+def test_ai_note_entry_points_explain_missing_key(
+    use_repo: UseRepo,
+    monkeypatch: pytest.MonkeyPatch,
+    via_command: bool,
+) -> None:
+    """Без единого ключа (в т.ч. только резервного) экран просит настроить ключ."""
+    monkeypatch.setattr(ai_note_handler, "has_ai_key", lambda: False)
+    monkeypatch.setenv("BACKUP_AI_API_KEY", "test-key")
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    repo, _ = repo_for([note_row("1", "Blog", "a")])
+    use_repo(repo)
+    state = FakeState()
+    trigger = message("/ai_note", user_id=1) if via_command else callback(Cb.AI_NOTE)
+
+    asyncio.run(ai_note_handler.start_ai_note(trigger, state))
+
+    sent = trigger.sent if via_command else trigger.message.sent
+    assert buttons.AI_NO_KEY in sent[-1]["text"]
+    assert state.state is None
 
 
 def test_ai_note_draft_from_text_then_save(
