@@ -144,6 +144,8 @@ pytest tests -m "not integration" -q
 | `test_search_by_title_lists_several_matches` | Несколько совпадений — нумерованный список с источником. |
 | `test_search_by_title_nothing_found` | Ничего не найдено — сообщение с экранированным запросом. |
 | `test_search_ignores_commands` | Слэш-команды не перехватываются поиском. |
+| `test_source_note_number_opens_across_pages` | Номер заметки из списка «Show all notes» открывает соответствующую заметку на любой странице. |
+| `test_source_note_number_falls_back_to_title_search` | Если списка номеров нет или номер вне диапазона, ввод остаётся поиском по TITLE. |
 
 ### Навигация и текст
 
@@ -212,11 +214,11 @@ pytest tests -m "not integration" -q
 | `test_show_all_notes_pages` | «📖 Show all notes» тоже постранично: вторая страница показывает карточки 41..48, возврат к экрану источника и меню на месте. |
 
 
-### Устаревший индекс
+### Восстановление списка источников и индексы
 
 | Тест | Проверяемое правило |
 | --- | --- |
-| `test_source_screen_same_from_menu_and_note_back` | «🗂 Sources» и «⬅️ Back» из карточки (даже при пустом FSMС после рестарта/поиска) открывают один и тот же экран: полный набор кнопок и `source_list` в FSMContext. |
+| `test_source_screen_same_from_menu_and_note_back` | «🗂 Sources» и «⬅️ Back» из карточки (даже при пустом FSM после рестарта/поиска) открывают один и тот же экран: полный набор кнопок и `source_list` в FSMContext. |
 | `test_saved_source_alerts_on_invalid_index` | Индекс вне сохранённого списка (`[]`, `["Blog"]`, `["Blog", "News"]`) — alert SOURCE_LOST без падения. |
 
 ### Переименование и удаление
@@ -346,8 +348,7 @@ async-клиент не годится. Сценарии собираются х
 | `test_back_to_main_clears_state_and_opens_menu` | «🏠 Main menu»: кнопка погашена, FSM сброшен, главное меню открыто. |
 | `test_cmd_refresh_clears_cache_and_rereads` | `/refresh` (общий `sync_notes`) инвалидирует кэш по `user_id` события (`calls == [99]`), физически сортирует лист (`sort_notes`), перечитывает его (ручная строка с пробелами встала по `(SOURCE, TITLE)`) и отправляет одно сообщение `buttons.SYNCED`. |
 | `test_cb_sync_invalidates_cache_and_refreshes_notes` | «🔄 Sync» идёт через тот же `sync_notes`: кэш сброшен, лист отсортирован, свежая заметка читается, отправлено ровно одно сообщение — `buttons.SYNCED`. |
-| `test_sync_reports_read_error` | Ошибка чтения после сброса кэша показывается пользователю, главное меню всё равно открывается. |
-| `test_cb_sync_reports_read_error` | «🔄 Sync» (callback-ветка `sync_notes`) — та же обработка ошибки чтения, что у `/refresh`: сообщение об ошибке + главное меню. |
+| `test_sync_reports_read_error` | Параметризованный тест для `/refresh` и «🔄 Sync»: ошибка чтения после сброса кэша показывается пользователю, главное меню всё равно открывается. |
 | `test_serve_health_logs_start_failure` | Падение `run_health_server` в фоновом потоке попадает в лог (`logger.exception`), а не исчезает молча. |
 | `test_start_health_server_runs_target_in_thread` | `_start_health_server` запускает именно `_serve_health` в daemon-потоке. |
 | `test_setup_bot_fails_without_token` | Невалидный `BOT_TOKEN` останавливает запуск до старта polling (`RuntimeError` пробрасывается). |

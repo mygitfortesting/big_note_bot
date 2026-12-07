@@ -74,7 +74,7 @@ async def show_sources_manage(
     if state is not None:
         await state.clear()
         if counts:
-            await _remember_source_list(state, repo, counts)
+            await _remember_source_list(state, counts)
     if not counts:
         await show_main_menu(event, buttons.NO_SOURCES, keyboards.back_to_main())
         return
@@ -88,16 +88,9 @@ async def show_sources_manage(
 
 async def _remember_source_list(
     state: FSMContext,
-    repo: NoteRepository,
-    counts: list[tuple[str, int]] | None = None,
+    counts: list[tuple[str, int]],
 ) -> None:
     """Сохраняет упорядоченный список источников для кнопок-номеров."""
-    if counts is None:
-        try:
-            counts = await asyncio.to_thread(repo.list_sources_with_counts)
-        except Exception as e:
-            logger.warning("Could not remember source list: %s", e)
-            return
     await state.update_data(
         source_list=[source for source, _ in counts],
         source_counts=[count for _, count in counts],
@@ -457,7 +450,7 @@ async def _go_to_renamed_source(
 ) -> None:
     """Список источников в FSM + единый экран источника нового имени."""
     counts = await asyncio.to_thread(repo.list_sources_with_counts)
-    await _remember_source_list(state, repo, counts)
+    await _remember_source_list(state, counts)
     if not new_source or not _source_note_count(new_source, counts):
         await show_sources_manage(event=message, repo=repo, state=state)
         return

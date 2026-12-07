@@ -26,15 +26,6 @@ def col_to_number(letters: str) -> int:
     return number
 
 
-def number_to_col(number: int) -> str:
-    """1 -> 'A', 27 -> 'AA'."""
-    letters = ""
-    while number > 0:
-        number, remainder = divmod(number - 1, 26)
-        letters = chr(65 + remainder) + letters
-    return letters
-
-
 class FakeSheet:
     """Лист в памяти с теми же методами, что у gspread.Worksheet."""
 

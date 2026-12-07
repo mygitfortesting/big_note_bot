@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
 
 from aiogram import F, Router, types
 from aiogram.filters import Command
@@ -268,15 +267,6 @@ async def _show_card(event: types.Message | types.CallbackQuery, note_id: str) -
     await show_note(event, note_id)
 
 
-def _main_menu() -> Callable[..., Awaitable[None]]:
-    """Ленивый доступ к ``notes_common.open_main_menu`` (без циклов).
-
-    Разрешается при каждом вызове: тесты и рантайм всегда берут актуальный
-    ``open_main_menu`` вместо закэшированной ссылки.
-    """
-    return open_main_menu
-
-
 @wizard_router.message(NoteStates.wizard_step, F.photo)
 async def wizard_got_photo(message: types.Message, state: FSMContext) -> None:
     """Фото на шаге SCREEN: сохраняем file_id и переходим к следующей колонке."""
@@ -390,7 +380,7 @@ async def cb_wizard_next(callback: types.CallbackQuery, state: FSMContext) -> No
         # FSMContext пуст (рестарт сервера): восстанавливаем шаг из листа
         note_id = Cb.parse_wizard_note_id(callback.data or "", Cb.WIZARD_NEXT) or ""
         if not note_id:
-            await _main_menu()(callback)
+            await open_main_menu(callback)
             return
         await _restore_wizard(callback, state, note_id)
         return
@@ -441,7 +431,7 @@ async def cb_wizard_done(callback: types.CallbackQuery, state: FSMContext) -> No
     if not note_id:
         note_id = Cb.parse_wizard_note_id(callback.data or "", Cb.WIZARD_DONE) or ""
     if not note_id:
-        await _main_menu()(callback)
+        await open_main_menu(callback)
         return
     await _show_card(callback, note_id)
 
@@ -456,7 +446,7 @@ async def cb_wizard_another(callback: types.CallbackQuery, state: FSMContext) ->
     if not source and note_id:
         source = await _source_of_note(callback, note_id)
     if not source:
-        await _main_menu()(callback)
+        await open_main_menu(callback)
         return
     await ask_note_title(callback, state, source)
 

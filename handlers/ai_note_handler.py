@@ -43,7 +43,6 @@ from services.ai_parser import (
     MODEL_TIMEOUT,
     PROVIDER_COHERE,
     PROVIDER_OPENROUTER,
-    SERVICE_HEADERS,
     AiNoteDraft,
     AiNoteParser,
     AiProvider,
@@ -74,18 +73,11 @@ logger = logging.getLogger(__name__)
 
 ai_router = Router(name="ai_note")
 
-#: Колонки, которые пишет не ``draft_fields``, а сам сценарий.
-ASSIGNED_HEADERS: set[str] = set(SERVICE_HEADERS)
-
 
 class AiStates(StatesGroup):
     """Состояния ✨ AI Note (отдельно от NoteStates: роутеры не пересекаются)."""
 
     wait_message = State()  # ждём текст, ссылку или фото для разбора
-
-
-#: Источник для черновика указан неверно: имя пустое.
-NO_VALID_SOURCE = buttons.SOURCE_NAME_EMPTY
 
 
 # --- Разбор сообщения ---
@@ -491,10 +483,12 @@ async def _save_new_source(
         await ask_ai_note(message, state)
         return
     if not name:
-        await status_message(message, NO_VALID_SOURCE)
+        await status_message(message, buttons.SOURCE_NAME_EMPTY)
         return
+    user_id = write_user_id(message, repo)
     try:
-        await asyncio.to_thread(repo.add_source, name)
+        async with user_lock(user_id):
+            await asyncio.to_thread(repo.add_source, name)
     except Exception as e:
         await send_error_message(message, e)
         return

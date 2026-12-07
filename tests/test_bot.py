@@ -316,42 +316,39 @@ def test_cb_sync_invalidates_cache_and_refreshes_notes(
     assert [sent["text"] for sent in sync_callback.message.sent] == [buttons.SYNCED]
 
 
+@pytest.mark.parametrize(
+    ("callback_event", "event_data"),
+    [(False, "/refresh"), (True, Cb.SYNC)],
+    ids=["message", "callback"],
+)
 def test_sync_reports_read_error(
-    use_repo: UseRepo, monkeypatch: pytest.MonkeyPatch
+    use_repo: UseRepo,
+    monkeypatch: pytest.MonkeyPatch,
+    callback_event: bool,
+    event_data: str,
 ) -> None:
-    """Ошибка чтения после сброса кэша показывается, а меню всё равно открыто."""
+    """Обе точки входа показывают ошибку чтения и затем открывают меню."""
     repo, _ = _prepare_sync(use_repo, monkeypatch, user_id=1)
 
     def _broken() -> list[list[str]]:
         raise RuntimeError("Simulated Sheets failure")
 
     monkeypatch.setattr(repo, "all_values", _broken)
-    refresh_message = message("/refresh", user_id=1)
+    sync_callback = callback(event_data, user_id=1) if callback_event else None
+    if sync_callback is not None:
+        event = sync_callback
+        target_message = sync_callback.message
+    else:
+        event = message(event_data, user_id=1)
+        target_message = event
 
-    asyncio.run(bot.sync_notes(refresh_message, FakeState()))
+    asyncio.run(bot.sync_notes(event, FakeState()))
 
-    texts = [sent["text"] for sent in refresh_message.sent]
+    texts = [sent["text"] for sent in target_message.sent]
     assert any("Simulated Sheets failure" in text for text in texts)
     assert texts[-1] == buttons.MAIN_MENU_PROMPT
-
-
-def test_cb_sync_reports_read_error(
-    use_repo: UseRepo, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """«🔄 Sync»: ошибка чтения видна, а меню всё равно открыто."""
-    repo, _ = _prepare_sync(use_repo, monkeypatch, user_id=1)
-
-    def _broken() -> list[list[str]]:
-        raise RuntimeError("Simulated Sheets failure")
-
-    monkeypatch.setattr(repo, "all_values", _broken)
-    sync_callback = callback(Cb.SYNC, user_id=1)
-
-    asyncio.run(bot.sync_notes(sync_callback, FakeState()))
-
-    texts = [sent["text"] for sent in sync_callback.message.sent]
-    assert any("Simulated Sheets failure" in text for text in texts)
-    assert texts[-1] == buttons.MAIN_MENU_PROMPT
+    if sync_callback is not None:
+        assert sync_callback.answers == [{"text": None, "show_alert": False}]
 
 
 # --- Запуск ---
