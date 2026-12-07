@@ -398,10 +398,10 @@ def test_wizard_status_prompt_and_keyboard(use_repo: UseRepo) -> None:
 @pytest.mark.parametrize(
     ("slug", "status"),
     [
-        pytest.param("plan", "Plan", id="plan"),
-        pytest.param("in_progress", "In progress", id="progress"),
-        pytest.param("done", "Done", id="done"),
-        pytest.param("fail", "Fail", id="fail"),
+        pytest.param("plan", buttons.STATUS_PLAN, id="plan"),
+        pytest.param("in_progress", buttons.STATUS_IN_PROGRESS, id="progress"),
+        pytest.param("done", buttons.STATUS_DONE, id="done"),
+        pytest.param("fail", buttons.STATUS_FAIL, id="fail"),
     ],
 )
 def test_wizard_status_button_writes_and_advances(
@@ -435,9 +435,9 @@ def test_wizard_status_accepts_text(use_repo: UseRepo) -> None:
     """Запасной путь: статус можно ввести текстом и завершить мастер."""
     sheet, state, note_id, _ = _new_status_step(use_repo)
 
-    value_message = message("In progress", user_id=1)
+    value_message = message(buttons.STATUS_IN_PROGRESS, user_id=1)
     asyncio.run(wizard_handler.wizard_got_text(value_message, state))
 
     row = next(row for row in rows_by_header(sheet) if row[ID_HEADER] == note_id)
-    assert row[STATUS_HEADER] == "In progress"
+    assert row[STATUS_HEADER] == buttons.STATUS_IN_PROGRESS
     assert state.data["columns"][state.data["step"]][1] == COMMENT_HEADER

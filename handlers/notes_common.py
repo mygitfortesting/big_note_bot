@@ -186,8 +186,8 @@ def source_key(source: str) -> str:
 def status_from_slug(raw: str) -> str:
     """Ключ кнопки ➔ канонический статус.
 
-    ``"in_progress"`` ➔ ``In progress``; неизвестный ключ — пустая строка
-    (такую заметку не покажет ни один фильтр, кроме ``All``).
+    ``"in_progress"`` преобразуется через alias нормализации; неизвестный
+    ключ — пустая строка (такую заметку не покажет ни один фильтр, кроме ``All``).
     """
     return normalize_status(raw.replace("_", " "))
 

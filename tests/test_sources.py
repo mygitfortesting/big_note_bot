@@ -615,14 +615,14 @@ _FILTER_LABELS = [
 
 
 def _status_notes() -> list[list[str]]:
-    """Источник: Plan, In progress, Done, Fail, без статуса и со сброшенным."""
+    """Источник: каждый поддерживаемый статус, без статуса и со сброшенным."""
     return [
-        note_row("s1", "Blog", "alpha", status="Plan"),
-        note_row("s2", "Blog", "bravo", status="In progress"),
-        note_row("s3", "Blog", "charlie", status="Done"),
-        note_row("s4", "Blog", "delta", status="Fail"),
+        note_row("s1", "Blog", "alpha", status=buttons.STATUS_PLAN),
+        note_row("s2", "Blog", "bravo", status=buttons.STATUS_IN_PROGRESS),
+        note_row("s3", "Blog", "charlie", status=buttons.STATUS_DONE),
+        note_row("s4", "Blog", "delta", status=buttons.STATUS_FAIL),
         note_row("s5", "Blog", "echo"),
-        note_row("s6", "Blog", "foxtrot", status="Empty"),
+        note_row("s6", "Blog", "foxtrot", status=buttons.STATUS_EMPTY_BUTTON),
     ]
 
 
@@ -642,10 +642,10 @@ def test_source_screen_shows_status_icons(use_repo: UseRepo) -> None:
     state, sent = _open_status_source(use_repo)
     text = sent["text"]
 
-    assert "🗓 <code>alpha</code>" in text
-    assert "⏳ <code>bravo</code>" in text
-    assert "✅ <code>charlie</code>" in text
-    assert "❌ <code>delta</code>" in text
+    assert f"{buttons.STATUS_PLAN_ICON} <code>alpha</code>" in text
+    assert f"{buttons.STATUS_IN_PROGRESS_ICON} <code>bravo</code>" in text
+    assert f"{buttons.STATUS_DONE_ICON} <code>charlie</code>" in text
+    assert f"{buttons.STATUS_FAIL_ICON} <code>delta</code>" in text
     # Без статуса и со сброшенным ``Empty`` — только заголовок в <code>.
     for position, title in ((5, "echo"), (6, "foxtrot")):
         assert f"{position}. <code>{title}</code>" in text
@@ -654,7 +654,15 @@ def test_source_screen_shows_status_icons(use_repo: UseRepo) -> None:
             for part in text.splitlines()
             if f"{position}. " in part and title in part
         )
-        assert not any(icon in line for icon in ("🗓", "⏳", "✅", "❌"))
+        assert not any(
+            icon in line
+            for icon in (
+                buttons.STATUS_PLAN_ICON,
+                buttons.STATUS_IN_PROGRESS_ICON,
+                buttons.STATUS_DONE_ICON,
+                buttons.STATUS_FAIL_ICON,
+            )
+        )
     # Нумерация сквозная, полный список ID лежит в FSM.
     assert text.endswith(buttons.SOURCE_NOTES_NUMBER_HINT)
     assert state.data["source_note_ids"] == ["s1", "s2", "s3", "s4", "s5", "s6"]
@@ -701,10 +709,22 @@ def test_source_screen_without_statuses_has_no_filter(use_repo: UseRepo) -> None
 @pytest.mark.parametrize(
     ("slug", "status", "icon", "title"),
     [
-        pytest.param("plan", "Plan", "🗓", "alpha", id="plan"),
-        pytest.param("in_progress", "In progress", "⏳", "bravo", id="in-progress"),
-        pytest.param("done", "Done", "✅", "charlie", id="done"),
-        pytest.param("fail", "Fail", "❌", "delta", id="fail"),
+        pytest.param(
+            "plan", buttons.STATUS_PLAN, buttons.STATUS_PLAN_ICON, "alpha", id="plan"
+        ),
+        pytest.param(
+            "in_progress",
+            buttons.STATUS_IN_PROGRESS,
+            buttons.STATUS_IN_PROGRESS_ICON,
+            "bravo",
+            id="in-progress",
+        ),
+        pytest.param(
+            "done", buttons.STATUS_DONE, buttons.STATUS_DONE_ICON, "charlie", id="done"
+        ),
+        pytest.param(
+            "fail", buttons.STATUS_FAIL, buttons.STATUS_FAIL_ICON, "delta", id="fail"
+        ),
     ],
 )
 def test_source_status_filter_redraws_screen(
@@ -763,10 +783,10 @@ def test_show_all_notes_has_status_icons(use_repo: UseRepo) -> None:
 
     sent = all_callback.message.sent[-1]
     text = sent["text"]
-    assert "<b>1.</b> 🗓" in text
-    assert "<b>2.</b> ⏳" in text
-    assert "<b>3.</b> ✅" in text
-    assert "<b>4.</b> ❌" in text
+    assert f"<b>1.</b> {buttons.STATUS_PLAN_ICON}" in text
+    assert f"<b>2.</b> {buttons.STATUS_IN_PROGRESS_ICON}" in text
+    assert f"<b>3.</b> {buttons.STATUS_DONE_ICON}" in text
+    assert f"<b>4.</b> {buttons.STATUS_FAIL_ICON}" in text
     assert "<b>5.</b>\n" in text and "<b>6.</b>\n" in text
     assert text.endswith(buttons.SOURCE_NOTES_NUMBER_HINT)
     texts, datas = _text_buttons(sent["reply_markup"])

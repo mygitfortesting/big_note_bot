@@ -263,8 +263,7 @@ async def show_source_screen(
     что заметку можно открыть номером из чата.
     ``edit`` перерисовывает текущее сообщение вместо отправки нового.
     ``status_filter`` ограничивает список одним статусом; фильтр задают
-    кнопки на экране (slug ``in_progress`` или канонический ``In progress``),
-    а заголовок экрана показывает выбранный статус.
+    кнопки на экране, а заголовок показывает выбранный канонический статус.
     """
     filtered = normalize_status(status_from_slug(status_filter) or status_filter)
     try:
@@ -336,7 +335,7 @@ def _source_screen_text(
 
     Нумерация сквозная (1..N) и совпадает с порядком ``source_note_ids``,
     поэтому номер из чата открывает именно ту заметку. У заметок со
-    статусом перед названием — значок (🗓 ⏳ ✅ ❌); строка ``Status:`` —
+    статусом перед названием — соответствующий значок; строка ``Status:`` —
     только на отсфильтрованном экране.
     """
     head = buttons.SOURCE_MANAGE_PROMPT.format(source=escape_html(source))
@@ -438,9 +437,8 @@ async def cb_source_status_filter(
     source = await _page_source(callback, state, repo, index)
     if source is None:
         return
-    # В callback_data едет slug (``in_progress``), а фильтру нужен канонический
-    # статус (``In progress``): иначе normalize_status вернёт пусто и экран
-    # покажет все заметки, будто фильтра нет.
+    # Callback slug преобразуется в канонический статус для фильтрации;
+    # неизвестный slug не должен показывать все заметки, будто фильтра нет.
     wanted = "" if slug == "all" else status_from_slug(slug)
     if slug != "all" and not wanted:
         return

@@ -19,6 +19,7 @@ from services.sheets import normalize_status
 PAGE_SIZE = 40
 #: Синяя кнопка: возврат в главное меню всегда «primary».
 PRIMARY_STYLE = "primary"
+DANGER_STYLE = "danger"
 
 
 def _rows(
@@ -43,8 +44,10 @@ def _markup(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _button(text: str, callback_data: str) -> InlineKeyboardButton:
-    return InlineKeyboardButton(text=text, callback_data=callback_data)
+def _button(
+    text: str, callback_data: str, style: str | None = None
+) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=callback_data, style=style)
 
 
 # --- Постоянные кнопки ---
@@ -185,7 +188,7 @@ def source_rename_button(index: int, label: str | None = None) -> InlineKeyboard
 
 def source_delete_button(index: int) -> InlineKeyboardButton:
     """Удалить источник (с подтверждением на следующем шаге)."""
-    return _button(buttons.DELETE_SOURCE, Cb.src_del(index))
+    return _button(buttons.DELETE_SOURCE, Cb.src_del(index), style=DANGER_STYLE)
 
 
 def source_delete_confirm_button(index: int) -> InlineKeyboardButton:
@@ -201,9 +204,11 @@ def source_status_filter_button(
 
 
 def status_filter_rows(index: int) -> list[list[InlineKeyboardButton]]:
-    """Ряды фильтра по статусу: ``All`` + значки ``Plan``/``In progress``/
-    ``Done``/``Fail``. Показываются только там, где у источника есть хотя бы
-    одна заметка со статусом."""
+    """Ряды фильтра по статусу из констант ``buttons``.
+
+    Показываются только там, где у источника есть хотя бы одна заметка
+    со статусом.
+    """
     return _rows(
         [
             source_status_filter_button(index, "all", buttons.STATUS_FILTER_ALL),
@@ -214,7 +219,7 @@ def status_filter_rows(index: int) -> list[list[InlineKeyboardButton]]:
             source_status_filter_button(index, "done", buttons.STATUS_DONE_BUTTON),
             source_status_filter_button(index, "fail", buttons.STATUS_FAIL_BUTTON),
         ],
-        3,
+        5,
     )
 
 
@@ -230,12 +235,12 @@ def note_edit_menu_button(note_id: str) -> InlineKeyboardButton:
 
 def note_delete_button(note_id: str) -> InlineKeyboardButton:
     """«🗑 Delete» — удалить заметку."""
-    return _button(buttons.DELETE_NOTE, Cb.note_del(note_id))
+    return _button(buttons.DELETE_NOTE, Cb.note_del(note_id), style=DANGER_STYLE)
 
 
 def note_delete_ask_button(note_id: str) -> InlineKeyboardButton:
     """«🗑 Delete» — запросить подтверждение удаления заметки."""
-    return _button(buttons.DELETE_NOTE, Cb.note_del_ask(note_id))
+    return _button(buttons.DELETE_NOTE, Cb.note_del_ask(note_id), style=DANGER_STYLE)
 
 
 def note_photo_button(note_id: str) -> InlineKeyboardButton:
@@ -296,7 +301,9 @@ def column_rename_button(col_index: int) -> InlineKeyboardButton:
 
 def column_delete_button(col_index: int) -> InlineKeyboardButton:
     """«🗑 Delete» — удалить пользовательскую колонку."""
-    return _button(buttons.DELETE_COLUMN_SHORT, Cb.col_del(col_index))
+    return _button(
+        buttons.DELETE_COLUMN_SHORT, Cb.col_del(col_index), style=DANGER_STYLE
+    )
 
 
 # --- Навигация ---
@@ -551,8 +558,7 @@ def _status_choices(note_id: str) -> list[InlineKeyboardButton]:
 def status_buttons_row(note_id: str, status: str) -> list[InlineKeyboardButton]:
     """Ряд статусов карточки в один ряд с «✓» у выбранного статуса.
 
-    ``status`` — канонический статус заметки (``Plan``, ``In progress``,
-    ``Done``, ``Fail``) без учёта регистра и пробелов.
+    ``status`` — канонический статус заметки без учёта регистра и пробелов.
     """
     wanted = normalize_status(status)
     choices = (

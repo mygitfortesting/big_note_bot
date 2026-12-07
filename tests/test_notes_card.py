@@ -253,14 +253,34 @@ def test_note_card_has_no_neighbor_navigation_without_siblings(
 @pytest.mark.parametrize(
     ("raw", "status", "icon"),
     [
-        pytest.param("Plan", "Plan", "🗓", id="plan"),
-        pytest.param(" in progress ", "In progress", "⏳", id="in-progress"),
-        pytest.param("DONE", "Done", "✅", id="done-case"),
-        pytest.param("fail", "Fail", "❌", id="fail-lower"),
+        pytest.param(
+            buttons.STATUS_PLAN,
+            buttons.STATUS_PLAN,
+            buttons.STATUS_PLAN_ICON,
+            id="plan",
+        ),
+        pytest.param(
+            " in progress ",
+            buttons.STATUS_IN_PROGRESS,
+            buttons.STATUS_IN_PROGRESS_ICON,
+            id="legacy-in-progress-alias",
+        ),
+        pytest.param(
+            buttons.STATUS_DONE.upper(),
+            buttons.STATUS_DONE,
+            buttons.STATUS_DONE_ICON,
+            id="done-case",
+        ),
+        pytest.param(
+            buttons.STATUS_FAIL.lower(),
+            buttons.STATUS_FAIL,
+            buttons.STATUS_FAIL_ICON,
+            id="fail-lower",
+        ),
         pytest.param("", "", "", id="empty"),
         pytest.param("-", "", "", id="dash"),
         pytest.param("—", "", "", id="emdash"),
-        pytest.param("Empty", "", "", id="empty-word"),
+        pytest.param(buttons.STATUS_EMPTY_BUTTON, "", "", id="empty-word"),
         pytest.param("Unknown", "", "", id="unknown"),
     ],
 )
@@ -273,10 +293,26 @@ def test_note_status_normalization(raw: str, status: str, icon: str) -> None:
 @pytest.mark.parametrize(
     ("status", "label"),
     [
-        pytest.param("Plan", "🗓 <b>Plan</b>", id="plan"),
-        pytest.param("In progress", "⏳ <b>In progress</b>", id="in-progress"),
-        pytest.param("done", "✅ <b>Done</b>", id="done-case"),
-        pytest.param("Fail", "❌ <b>Fail</b>", id="fail"),
+        pytest.param(
+            buttons.STATUS_PLAN,
+            f"{buttons.STATUS_PLAN_ICON} <b>{buttons.STATUS_PLAN}</b>",
+            id="plan",
+        ),
+        pytest.param(
+            buttons.STATUS_IN_PROGRESS,
+            f"{buttons.STATUS_IN_PROGRESS_ICON} <b>{buttons.STATUS_IN_PROGRESS}</b>",
+            id="in-progress",
+        ),
+        pytest.param(
+            buttons.STATUS_DONE.lower(),
+            f"{buttons.STATUS_DONE_ICON} <b>{buttons.STATUS_DONE}</b>",
+            id="done-case",
+        ),
+        pytest.param(
+            buttons.STATUS_FAIL,
+            f"{buttons.STATUS_FAIL_ICON} <b>{buttons.STATUS_FAIL}</b>",
+            id="fail",
+        ),
     ],
 )
 def test_card_shows_filled_status_on_top(status: str, label: str) -> None:
@@ -289,20 +325,28 @@ def test_card_shows_filled_status_on_top(status: str, label: str) -> None:
     assert not any("STATUS:" in line for line in lines)
 
 
-@pytest.mark.parametrize("empty", ["", "-", "—", "Empty", "  "])
+@pytest.mark.parametrize("empty", ["", "-", "—", buttons.STATUS_EMPTY_BUTTON, "  "])
 def test_card_hides_empty_status(empty: str) -> None:
     """Пустой/сброшенный статус в карточке не выводится и не добавляет кнопок."""
     ctx = _make_context(ID="id1", SOURCE="Blog", TITLE="Post", STATUS=empty)
     text = "\n".join(note_card_lines(NOTES_HEADERS, ctx.note.values))
 
     assert ctx.status == ""
-    assert not any(icon in text for icon in ("🗓", "⏳", "✅", "❌"))
+    assert not any(
+        icon in text
+        for icon in (
+            buttons.STATUS_PLAN_ICON,
+            buttons.STATUS_IN_PROGRESS_ICON,
+            buttons.STATUS_DONE_ICON,
+            buttons.STATUS_FAIL_ICON,
+        )
+    )
     assert "STATUS" not in text
 
 
 def test_card_with_status_offers_clear_button() -> None:
     """Заполненный статус добавляет «Clear status» и подсвечивает текущий."""
-    markup = keyboards.note_card("id1", "Blog", status="In progress")
+    markup = keyboards.note_card("id1", "Blog", status=buttons.STATUS_IN_PROGRESS)
     texts = [button.text for button in flat(markup)]
     datas = [button.callback_data for button in flat(markup)]
 
@@ -311,16 +355,16 @@ def test_card_with_status_offers_clear_button() -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "checked"),
+    ("status", "checked_slug"),
     [
-        pytest.param("Plan", buttons.STATUS_PLAN_BUTTON, id="plan"),
-        pytest.param("In progress", buttons.STATUS_IN_PROGRESS_BUTTON, id="progress"),
-        pytest.param("Done", buttons.STATUS_DONE_BUTTON, id="done"),
-        pytest.param("Fail", buttons.STATUS_FAIL_BUTTON, id="fail"),
-        pytest.param(" in progress ", buttons.STATUS_IN_PROGRESS_BUTTON, id="spaces"),
+        pytest.param(buttons.STATUS_PLAN, "plan", id="plan"),
+        pytest.param(buttons.STATUS_IN_PROGRESS, "in_progress", id="progress"),
+        pytest.param(buttons.STATUS_DONE, "done", id="done"),
+        pytest.param(buttons.STATUS_FAIL, "fail", id="fail"),
+        pytest.param(" in progress ", "in_progress", id="spaces"),
     ],
 )
-def test_card_status_row_single_row_with_check(status: str, checked: str) -> None:
+def test_card_status_row_single_row_with_check(status: str, checked_slug: str) -> None:
     """Ряд статусов в один ряд; выбранный статус отмечен «✓»."""
     markup = keyboards.note_card("id1", "Blog", status=status)
     label_buttons = [
@@ -338,19 +382,23 @@ def test_card_status_row_single_row_with_check(status: str, checked: str) -> Non
     ]
     assert len(rows) == 1 and len(rows[0]) == 4
     texts = [button.text for button in label_buttons]
-    assert f"{checked} ✓" in texts
-    assert texts.count(f"{checked} ✓") == 1
-    others = [text for text in texts if text.endswith("✓")]
-    assert others == [f"{checked} ✓"]
+    checked_buttons = [
+        button
+        for button in label_buttons
+        if button.callback_data.endswith(f":{checked_slug}")
+    ]
+    assert len(checked_buttons) == 1
+    assert checked_buttons[0].text.endswith("✓")
+    assert sum(text.endswith("✓") for text in texts) == 1
 
 
 @pytest.mark.parametrize(
     ("raw", "status"),
     [
-        pytest.param("plan", "Plan", id="plan"),
-        pytest.param("in_progress", "In progress", id="in-progress"),
-        pytest.param("done", "Done", id="done"),
-        pytest.param("fail", "Fail", id="fail"),
+        pytest.param("plan", buttons.STATUS_PLAN, id="plan"),
+        pytest.param("in_progress", buttons.STATUS_IN_PROGRESS, id="in-progress"),
+        pytest.param("done", buttons.STATUS_DONE, id="done"),
+        pytest.param("fail", buttons.STATUS_FAIL, id="fail"),
     ],
 )
 def test_card_status_button_writes_status(
@@ -372,7 +420,7 @@ def test_card_status_button_writes_status(
 
 def test_clear_status_empties_cell(use_repo: UseRepo) -> None:
     """«Clear status» очищает STATUS, карточка больше его не показывает."""
-    repo, sheet = repo_for([note_row("1", "Blog", "Post", status="Done")])
+    repo, sheet = repo_for([note_row("1", "Blog", "Post", status=buttons.STATUS_DONE)])
     use_repo(repo)
 
     clear_callback = callback(Cb.note_status_clear("1"))
@@ -380,7 +428,7 @@ def test_clear_status_empties_cell(use_repo: UseRepo) -> None:
 
     assert rows_by_header(sheet)[0][STATUS_HEADER] == ""
     sent = clear_callback.message.sent[-1]
-    assert "Done" not in sent["text"]
+    assert buttons.STATUS_DONE not in sent["text"]
     texts = [button.text for button in flat(sent["reply_markup"])]
     assert buttons.CLEAR_STATUS not in texts
 

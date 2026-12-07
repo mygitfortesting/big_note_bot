@@ -129,10 +129,10 @@ def note_status_icon(headers: Sequence[str], values: Sequence[str]) -> str:
 def matches_status(headers: Sequence[str], values: Sequence[str], wanted: str) -> bool:
     """Нужно ли показывать заметку при фильтре ``wanted``.
 
-    ``wanted`` — канонический статус (``Plan``, ``In progress``, ...) или
-    пустая строка / ``All`` для «без фильтра». Сравнение идёт с
-    нормализованным значением ячейки: регистр и лишние пробелы не важны,
-    а ``Empty``/прочерки в выбранный статус не попадают.
+    ``wanted`` — поддерживаемый статус или пустая строка / ``All`` для
+    «без фильтра». Сравнение идёт с нормализованным значением ячейки:
+    регистр и лишние пробелы не важны, а ``Empty``/прочерки в выбранный
+    статус не попадают.
     """
     wanted_status = normalize_status(wanted)
     if not wanted_status:

@@ -134,11 +134,11 @@ pytest tests -m "not integration" -q
 | --- | --- |
 | `test_card_lines_formatting` | Карточка: только заполненные поля, без прочерков, с экранированием HTML и пользовательскими колонками. |
 | `test_card_fields_separated_by_blank_line` | Поля карточки разделены пустой строкой. |
-| `test_note_status_normalization` | `parametrize`: `Plan`/`In progress`/`Done`/`Fail` без учёта регистра и пробелов ➔ значок 🗓/⏳/✅/❌; `""`, `-`, `—`, `Empty` и неизвестный текст статусом не считаются. |
+| `test_note_status_normalization` | `parametrize`: значения и значки из `buttons.STATUS_*` / `buttons.STATUS_*_ICON` нормализуются без учёта регистра и пробелов; legacy-значение `"in progress"` читается как `buttons.STATUS_IN_PROGRESS`; `""`, `-`, `—`, `Empty` и неизвестный текст статусом не считаются. |
 | `test_card_shows_filled_status_on_top` | Заполненный статус — первым блоком карточки (`значок <b>Status</b>`), затем TITLE; отдельной строки `STATUS:` нет. |
 | `test_card_hides_empty_status` | Пустой/сброшенный статус (`""`, `-`, `—`, `Empty`, пробелы) не выводится ни значком, ни строкой. |
 | `test_card_with_status_offers_clear_button` | Заполненный статус добавляет «Clear status» (`Cb.note_status_clear`). |
-| `test_card_status_row_single_row_with_check` | `parametrize`: заполненный статус (`Plan`/`In progress`/`Done`/`Fail`, включая пробелы) собирает ряд статусов **в один ряд** из четырёх кнопок с отметкой `✓` у выбранного статуса. |
+| `test_card_status_row_single_row_with_check` | `parametrize`: заполненный статус (включая legacy-значение `"in progress"`) собирает ряд статусов **в один ряд** из четырёх кнопок с отметкой `✓` у выбранного статуса. |
 | `test_card_status_button_writes_status` | `parametrize`: кнопки `plan`/`in_progress`/`done`/`fail` пишут канонический статус в `STATUS` под `user_lock` и перерисовывают карточку (`Clear status` появляется). |
 | `test_clear_status_empties_cell` | «Clear status» очищает `STATUS`, статус исчезает из карточки, кнопка сброса пропадает. |
 | `test_note_context_editable_columns_exclude_id_and_screen` | Текстовая правка недоступна для ID и SCREEN. |
@@ -208,7 +208,7 @@ pytest tests -m "not integration" -q
 | `test_wizard_another_note_same_source` | «➕ Add another note» снова просит TITLE того же источника. |
 | `test_wizard_buttons_work_after_fsm_reset` | Кнопки мастера работают с пустым FSM (рестарт сервера). |
 | `test_wizard_photo_uses_next_then_saves_file_id` | «⏭ Next» доводит до SCREEN, фото пишет file_id в SCREEN и переводит на шаг STATUS (индекс 3), затем COMMENT. |
-| `test_wizard_status_prompt_and_keyboard` | На шаге STATUS — кнопки `🗓 Plan`, `⏳ In progress`, `✅ Done`, `❌ Fail` и отдельная `Empty` (`Cb.wizard_status_empty`, не статус Done). |
+| `test_wizard_status_prompt_and_keyboard` | На шаге STATUS — кнопки из `buttons.STATUS_*_BUTTON` и отдельная `Empty` (`Cb.wizard_status_empty`, не статус Done). |
 | `test_wizard_status_button_writes_and_advances` | `parametrize`: кнопка статуса пишет канонический статус в `STATUS` и переводит к COMMENT. |
 | `test_wizard_status_empty_keeps_cell_blank` | «Empty» оставляет `STATUS` пустым (а не `Done`) и продвигает мастер к COMMENT. |
 | `test_wizard_status_accepts_text` | Запасной вариант: статус можно ввести текстом, мастер продолжается. |
@@ -238,12 +238,12 @@ pytest tests -m "not integration" -q
 | `test_source_screen_shows_all_note_counts` | Граничные количества (1, 40 и 41 заметка) отображаются целиком, подсказка в тексте, кнопок-номеров нет; источник с `:` покрыт отдельным тестом. |
 | `test_show_all_notes_has_all_48_without_numbers` | «📖 Show all notes» выводит карточки `1..48` сразу (только `⬅️ Back` и `🏠 Main menu`), подсказка в конце, номер «48» из чата открывает карточку. |
 | `test_source_page_callback_redraws_whole_list` | Callback `src_page` от старых сообщений перерисовывает актуальный экран целиком (48 заметок); новые callback-страницы не создаются. |
-| `test_source_screen_shows_status_icons` | Значок статуса 🗓/⏳/✅/❌ стоит перед названием заметки; у заметок без статуса и с `Empty` значка нет; нумерация сквозная, `source_note_ids` полный. |
-| `test_source_screen_status_filter_buttons` | На экране источника ряд фильтра `All`, `🗓 Plan`, `⏳ In progress`, `✅ Done`, `❌ Fail` (`Cb.src_status_filter`) над действиями источника. |
+| `test_source_screen_shows_status_icons` | Значок из `buttons.STATUS_*_ICON` стоит перед названием заметки; у заметок без статуса и с `Empty` значка нет; нумерация сквозная, `source_note_ids` полный. |
+| `test_source_screen_status_filter_buttons` | На экране источника ряд фильтра `All` и подписей из `buttons.STATUS_*_BUTTON` (`Cb.src_status_filter`) над действиями источника. |
 | `test_source_screen_without_statuses_has_no_filter` | У источника без статусов кнопок фильтра нет. |
 | `test_source_status_filter_redraws_screen` | `parametrize` по статусам (`in_progress` и др.): slug из callback переводится в канонический статус, экран перерисовывается (`Status: ...`), остаётся только совпавшая заметка с номером `1` и значком, в `source_note_ids` — один ID, фильтр и подсказка на месте. |
 | `test_source_status_filter_all_restores_every_note` | `All` сбрасывает фильтр: снова все заметки, строка `Status:` исчезает, полный `source_note_ids`. |
-| `test_show_all_notes_has_status_icons` | «📖 Show all notes»: значки после номеров (`<b>1.</b> 🗓`), у заметок без статуса значка нет, на клавиатуре только `⬅️ Back` и `🏠 Main menu`, `source_note_ids` полный. |
+| `test_show_all_notes_has_status_icons` | «📖 Show all notes»: значки из `buttons.STATUS_*_ICON` после номеров, у заметок без статуса значка нет, на клавиатуре только `⬅️ Back` и `🏠 Main menu`, `source_note_ids` полный. |
 | `test_main_menu_button_is_primary_blue` | Кнопка `🏠 Main menu` во всех клавиатурах имеет `style="primary"` (синяя). |
 
 ### Восстановление списка источников и индексы

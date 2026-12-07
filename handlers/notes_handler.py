@@ -470,7 +470,7 @@ async def _set_note_status(
 
 @card_router.callback_query(F.data.startswith(f"{Cb.NOTE_STATUS}:"))
 async def cb_note_status(callback: types.CallbackQuery) -> None:
-    """Кнопка статуса в карточке: Plan / In progress / Done / Fail."""
+    """Кнопка статуса в карточке устанавливает выбранное значение."""
     await ack_callback(callback)
     parsed = Cb.parse_note_status(callback.data or "")
     if parsed is None:

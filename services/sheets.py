@@ -25,6 +25,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from config import MAX_COLUMNS, NOTES_HEADERS, get_sheet
+from services import buttons
 
 logger = logging.getLogger(__name__)
 
@@ -39,13 +40,19 @@ COMMENT_HEADER = "COMMENT"
 #: config.NOTES_HEADERS при возможном изменении одной из публичных констант.
 BASE_HEADERS: list[str] = list(NOTES_HEADERS)
 
-STATUS_VALUES: tuple[str, ...] = ("Plan", "In progress", "Done", "Fail")
+STATUS_VALUES: tuple[str, ...] = (
+    buttons.STATUS_PLAN,
+    buttons.STATUS_IN_PROGRESS,
+    buttons.STATUS_DONE,
+    buttons.STATUS_FAIL,
+)
 _STATUS_ICONS = {
-    "plan": "🗓",
-    "in progress": "⏳",
-    "done": "✅",
-    "fail": "❌",
+    buttons.STATUS_PLAN.casefold(): buttons.STATUS_PLAN_ICON,
+    buttons.STATUS_IN_PROGRESS.casefold(): buttons.STATUS_IN_PROGRESS_ICON,
+    buttons.STATUS_DONE.casefold(): buttons.STATUS_DONE_ICON,
+    buttons.STATUS_FAIL.casefold(): buttons.STATUS_FAIL_ICON,
 }
+_STATUS_ALIASES = {"in progress": buttons.STATUS_IN_PROGRESS}
 
 #: Колонки, которые обязаны стоять в начале, в этом самом порядке.
 LEADING_HEADERS: list[str] = [ID_HEADER, SOURCE_HEADER, TITLE_HEADER]
@@ -540,6 +547,8 @@ def normalize_status(value: str | None) -> str:
     normalized = (value or "").strip().casefold()
     if normalized in {"", "-", "—", "empty"}:
         return ""
+    if normalized in _STATUS_ALIASES:
+        return _STATUS_ALIASES[normalized]
     return next(
         (status for status in STATUS_VALUES if status.casefold() == normalized),
         "",
