@@ -139,8 +139,9 @@ pytest tests -m "not integration" -q
 | `test_card_hides_empty_status` | Пустой/сброшенный статус (`""`, `-`, `—`, `Empty`, пробелы) не выводится ни значком, ни строкой. |
 | `test_card_with_status_offers_clear_button` | Заполненный статус добавляет «Clear status» (`Cb.note_status_clear`). |
 | `test_card_status_row_single_row_with_check` | `parametrize`: заполненный статус (включая legacy-значение `"in progress"`) собирает ряд статусов **в один ряд** из четырёх кнопок с отметкой `✓` у выбранного статуса. |
-| `test_card_status_button_writes_status` | `parametrize`: кнопки `plan`/`in_progress`/`done`/`fail` пишут канонический статус в `STATUS` под `user_lock` и перерисовывают карточку (`Clear status` появляется). |
-| `test_clear_status_empties_cell` | «Clear status» очищает `STATUS`, статус исчезает из карточки, кнопка сброса пропадает. |
+| `test_card_status_button_writes_status` | `parametrize`: кнопки `plan`/`in_progress`/`done`/`fail` пишут канонический статус в `STATUS` под `user_lock` и перерисовывают **существующее** сообщение через `edit_text` (без нового сообщения), `Clear status` появляется. |
+| `test_clear_status_empties_cell` | «Clear status» очищает `STATUS` и правит карточку на месте (`edit_text`): статус исчезает, кнопка сброса пропадает, новое сообщение не отправляется. |
+| `test_status_button_edits_caption_of_photo_card` | Карточка с фото: смена статуса правит подпись существующего фото через `edit_caption` (без `answer_photo`), `Clear status` появляется. |
 | `test_note_context_editable_columns_exclude_id_and_screen` | Текстовая правка недоступна для ID и SCREEN. |
 | `test_note_context_reads_screen_file_id` | file_id скриншота читается из SCREEN. |
 | `test_note_card_buttons` | Основные действия карточки (Edit field, Delete, Photo) без блока статусов: заметка без статуса не показывает ни ряд статусов, ни «Clear status»; «✏️ Edit field» открывает меню колонок, «⬅️ Back» ведёт по `Cb.note_back(note_id)` (без источника — Cancel). |

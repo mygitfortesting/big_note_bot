@@ -32,7 +32,7 @@ from services.text_utils import (
 )
 from tests.conftest import UseRepo, callback, flat, message
 from tests.factories import note_row, repo_for, rows_by_header
-from tests.fakes import FakeState
+from tests.fakes import FakeMessage, FakeState
 
 
 def _make_context(headers: list[str] | None = None, **fields: str) -> NoteContext:
@@ -404,7 +404,7 @@ def test_card_status_row_single_row_with_check(status: str, checked_slug: str) -
 def test_card_status_button_writes_status(
     use_repo: UseRepo, raw: str, status: str
 ) -> None:
-    """Нажатие кнопки статуса пишет STATUS в таблицу и перерисовывает карточку."""
+    """Кнопка статуса пишет STATUS и перерисовывает карточку на месте (edit_text)."""
     repo, sheet = repo_for([note_row("1", "Blog", "Post")])
     use_repo(repo)
 
@@ -412,14 +412,18 @@ def test_card_status_button_writes_status(
     asyncio.run(notes_handler.cb_note_status(status_callback))
 
     assert rows_by_header(sheet)[0][STATUS_HEADER] == status
-    sent = status_callback.message.sent[-1]
-    assert status in sent["text"]
-    texts = [button.text for button in flat(sent["reply_markup"])]
+    msg = status_callback.message
+    # Новое сообщение в чат не уходит — правится существующее.
+    assert msg.sent == []
+    edited = msg.edited[-1]
+    assert edited["kind"] == "edit"
+    assert status in edited["text"]
+    texts = [button.text for button in flat(edited["reply_markup"])]
     assert buttons.CLEAR_STATUS in texts
 
 
 def test_clear_status_empties_cell(use_repo: UseRepo) -> None:
-    """«Clear status» очищает STATUS, карточка больше его не показывает."""
+    """«Clear status» очищает STATUS на месте: статус и кнопка сброса исчезают."""
     repo, sheet = repo_for([note_row("1", "Blog", "Post", status=buttons.STATUS_DONE)])
     use_repo(repo)
 
@@ -427,10 +431,32 @@ def test_clear_status_empties_cell(use_repo: UseRepo) -> None:
     asyncio.run(notes_handler.cb_note_status_clear(clear_callback))
 
     assert rows_by_header(sheet)[0][STATUS_HEADER] == ""
-    sent = clear_callback.message.sent[-1]
-    assert buttons.STATUS_DONE not in sent["text"]
-    texts = [button.text for button in flat(sent["reply_markup"])]
+    msg = clear_callback.message
+    assert msg.sent == []
+    edited = msg.edited[-1]
+    assert edited["kind"] == "edit"
+    assert buttons.STATUS_DONE not in edited["text"]
+    texts = [button.text for button in flat(edited["reply_markup"])]
     assert buttons.CLEAR_STATUS not in texts
+
+
+def test_status_button_edits_caption_of_photo_card(use_repo: UseRepo) -> None:
+    """Карточка с фото меняет статус подписью (edit_caption) без answer_photo."""
+    repo, sheet = repo_for([note_row("1", "Blog", "Post", screen="file-id")])
+    use_repo(repo)
+
+    msg = FakeMessage(photo=[object()])
+    status_callback = callback(Cb.note_status("1", "done"), msg=msg)
+    asyncio.run(notes_handler.cb_note_status(status_callback))
+
+    assert rows_by_header(sheet)[0][STATUS_HEADER] == buttons.STATUS_DONE
+    assert msg.sent == []
+    edited = msg.edited[-1]
+    assert edited["kind"] == "caption"
+    assert buttons.STATUS_DONE in edited["caption"]
+    assert msg.caption == edited["caption"]
+    texts = [button.text for button in flat(edited["reply_markup"])]
+    assert buttons.CLEAR_STATUS in texts
 
 
 def test_edit_field_accepts_any_column_except_id_and_screen() -> None:

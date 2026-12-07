@@ -189,10 +189,12 @@ class FakeUser:
 class FakeMessage:
     """Сообщение: собирает всё, что бот отправил."""
 
-    def __init__(self, text: str = "", user_id: int = 1) -> None:
+    def __init__(
+        self, text: str = "", user_id: int = 1, photo: list[Any] | None = None
+    ) -> None:
         self.text = text
         self.caption: str | None = None
-        self.photo: list[Any] = []
+        self.photo: list[Any] = list(photo or [])
         self.from_user = FakeUser(user_id)
         self.sent: list[dict[str, Any]] = []
         self.bot = FakeBot()
@@ -203,6 +205,23 @@ class FakeMessage:
     ) -> "FakeMessage":
         """Перерисовка сообщения кнопкой: запоминается отдельно от ``sent``."""
         self.edited.append({"text": text, "reply_markup": reply_markup, "kind": "edit"})
+        return self
+
+    async def edit_caption(
+        self, caption: str, reply_markup: Any = None, **kwargs: Any
+    ) -> "FakeMessage":
+        """Перерисовка подписи к фото: `caption` тоже хранится в ``edited``."""
+        self.caption = caption
+        self.edited.append(
+            {"caption": caption, "reply_markup": reply_markup, "kind": "caption"}
+        )
+        return self
+
+    async def edit_reply_markup(
+        self, reply_markup: Any = None, **kwargs: Any
+    ) -> "FakeMessage":
+        """Перерисовка только кнопок сообщения."""
+        self.edited.append({"reply_markup": reply_markup, "kind": "markup"})
         return self
 
     async def answer(
@@ -247,12 +266,14 @@ class FakeCallback:
     ``getattr``, поэтому утиная типизация срабатывает.
     """
 
-    def __init__(self, data: str, user_id: int = 1) -> None:
+    def __init__(
+        self, data: str, user_id: int = 1, msg: FakeMessage | None = None
+    ) -> None:
         self.id = f"cb-{data}-{user_id}"
         self.data = data
         self.from_user = FakeUser(user_id)
         self.chat_instance = f"chat-{user_id}"
-        self.message = FakeMessage("", user_id)
+        self.message = msg if msg is not None else FakeMessage("", user_id)
         self.answers: list[dict[str, Any]] = []
 
     async def answer(

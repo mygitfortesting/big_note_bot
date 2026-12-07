@@ -70,9 +70,11 @@ def use_service(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], Any]:
     return _install
 
 
-def callback(data: str, user_id: int = 1) -> FakeCallback:
-    """CallbackQuery-двойник без pydantic-валидации."""
-    return FakeCallback(data, user_id)
+def callback(
+    data: str, user_id: int = 1, msg: FakeMessage | None = None
+) -> FakeCallback:
+    """CallbackQuery-двойник без pydantic-валидации (можно задать сообщение)."""
+    return FakeCallback(data, user_id, msg)
 
 
 def message(text: str = "", user_id: int = 1) -> FakeMessage:

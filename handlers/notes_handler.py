@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 from aiogram import F, Router, types
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 
@@ -66,7 +68,7 @@ from services.telegram_io import (
     status_message,
     user_lock,
 )
-from services.text_utils import code_list, escape_html, with_min_width
+from services.text_utils import code_list, escape_html, split_messages, with_min_width
 
 logger = logging.getLogger(__name__)
 
@@ -447,10 +449,44 @@ async def cb_note_delete_ask(callback: types.CallbackQuery) -> None:
 # --- Статус заметки ---
 
 
+#: Признаки ответа Telegram «редактировать нельзя» — тогда нужен fallback.
+_NOT_MODIFIED_MARKERS = ("message is not modified",)
+#: Лимит подписи к фото в Telegram — короче обычного текста сообщения.
+CAPTION_LIMIT = 1024
+
+
+def _is_not_modified(error: Exception) -> bool:
+    """Telegram вернул «message is not modified» — содержимое уже совпадает."""
+    text = str(error).lower()
+    return any(marker in text for marker in _NOT_MODIFIED_MARKERS)
+
+
+async def _edit_card_message(msg: Any, text: str, markup: Any) -> bool:
+    """Перерисовывает текущее сообщение на месте; ``True``, если нужен fallback.
+
+    Фото правится только подписью; если карточка не влезает в лимит caption,
+    обновляем хотя бы кнопки. Неизменённое содержимое — тихо игнорируем.
+    """
+    try:
+        if bool(getattr(msg, "photo", None)):
+            if len(text) <= CAPTION_LIMIT:
+                await msg.edit_caption(caption=text, reply_markup=markup)
+            else:
+                await msg.edit_reply_markup(reply_markup=markup)
+        else:
+            await msg.edit_text(text, reply_markup=markup)
+    except TelegramBadRequest as e:
+        if _is_not_modified(e):
+            return False
+        logger.warning("Could not edit the note card in place: %s", e)
+        return True
+    return False
+
+
 async def _set_note_status(
     callback: types.CallbackQuery, note_id: str, status: str
 ) -> None:
-    """Пишет ``status`` в STATUS под ``user_lock`` и перерисовывает карточку."""
+    """Пишет ``status`` в STATUS под ``user_lock`` и обновляет карточку на месте."""
     repo = repo_of(callback)
     if repo is None:
         return
@@ -462,9 +498,32 @@ async def _set_note_status(
             if col_index is None:
                 raise ValueError(f"Table header has no column '{STATUS_HEADER}'.")
             await asyncio.to_thread(write_note_cell, repo, note_id, col_index, status)
+            ctx = await asyncio.to_thread(note_context, repo, note_id)
+            if ctx is None:
+                raise ValueError(buttons.NOTE_NOT_FOUND)
+            source_notes = (
+                await asyncio.to_thread(repo.list_by_source, ctx.source)
+                if ctx.source
+                else []
+            )
     except Exception as e:
         await send_error_message(callback, e)
         return
+    prev_note, next_note = _neighbor_notes(source_notes, ctx.note_id)
+    prev_note_id = prev_note.note_id if prev_note is not None else None
+    next_note_id = next_note.note_id if next_note is not None else None
+    text = ctx.card_text()
+    markup = keyboards.note_card(
+        ctx.note_id, ctx.source, prev_note_id, next_note_id, status=ctx.status
+    )
+    msg = callback.message
+    # Утиная типизация (как в ``show_note``): у настоящего сообщения и
+    # двойника в тестах есть ``edit_text``, у типа-заглушки — нет.
+    editable = msg is not None and callable(getattr(msg, "edit_text", None))
+    # Длинную карточку на месте не показать — тогда обычная отправка.
+    if editable and len(split_messages(text)) <= 1:
+        if not await _edit_card_message(msg, text, markup):
+            return
     await show_note(callback, note_id)
 
 
