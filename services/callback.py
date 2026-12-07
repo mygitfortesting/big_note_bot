@@ -43,8 +43,6 @@ class Cb:
     #: «🏠 Main menu» — возврат в главное меню из любого раздела.
     TO_MAIN = "to_main"
     CANCEL_INPUT = "cancel_input"
-    #: Список источников с количеством заметок «📂 Notes by source».
-    SRC_LIST = "src_list"
     #: «📋 Columns» — управление колонками листа.
     MENU_COLUMNS = "menu_columns"
     #: «🗂 Sources» — управление источниками (переименование/удаление).

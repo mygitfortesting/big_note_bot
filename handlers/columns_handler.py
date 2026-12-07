@@ -142,7 +142,7 @@ async def _open_column(
     if svc is None:
         return
     try:
-        text, markup = await asyncio.to_thread(_show_column_state, svc, col_index, name)
+        text, markup = _show_column_state(svc, col_index, name)
     except Exception as e:
         await send_error_message(callback, e)
         return

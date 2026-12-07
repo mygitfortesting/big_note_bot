@@ -151,7 +151,7 @@ pytest tests -m "not integration" -q
 | `test_search_by_title_lists_several_matches` | Несколько совпадений — нумерованный список с источником. |
 | `test_search_by_title_nothing_found` | Ничего не найдено — сообщение с экранированным запросом. |
 | `test_search_ignores_commands` | Слэш-команды не перехватываются поиском. |
-| `test_source_note_number_opens_across_pages` | Номер заметки из списка «Show all notes» (сохранённый в `source_note_ids`) открывает соответствующую заметку на любой странице, включая переключение страниц в режиме `a`. |
+| `test_source_note_number_opens_from_full_list` | Номер заметки из списка «Show all notes» (сохранённый в `source_note_ids`) открывает соответствующую заметку из полного списка. |
 | `test_source_note_number_falls_back_to_title_search` | Если списка номеров нет или номер вне диапазона, ввод остаётся поиском по TITLE. |
 
 ### Навигация и текст
@@ -218,9 +218,9 @@ pytest tests -m "not integration" -q
 | Тест | Проверяемое правило |
 | --- | --- |
 | `test_source_screen_shows_all_48_notes` | 48 заметок без обрезки до `PAGE_SIZE`: на экране источника есть «1.» и «48.», внизу `SOURCE_NOTES_NUMBER_HINT`, на клавиатуре только действия и навигация (`Cb.note_view` и `Cb.src_page` отсутствуют), `source_note_ids` хранит все 48 ID, номер «41» из чата открывает нужную заметку. |
-| `test_single_page_has_no_paging` | Любой источник (1, 40, 41 заметка; имя с `:`) — нет кнопок-номеров и пагинации «▶️/◀️», подсказка в тексте, все заметки видны. |
-| `test_show_all_notes_has_all_48_without_numbers` | «📖 Show all notes» выводит карточки `1..48` сразу, без кнопок-номеров и пагинации (только `⬅️ Back` и `🏠 Main menu`), подсказка в конце, номер «48» из чата открывает карточку. |
-| `test_source_page_callback_redraws_whole_list` | Устаревшие кнопки `src_page` (`mode=a/m`) перерисовывают экран всеми заметками (48): новых `src_page` и `note_view` не появляется, меню на месте. |
+| `test_source_screen_shows_all_note_counts` | Любой источник (1, 40, 41 заметка; имя с `:`) отображается целиком, подсказка в тексте, кнопок-номеров нет. |
+| `test_show_all_notes_has_all_48_without_numbers` | «📖 Show all notes» выводит карточки `1..48` сразу (только `⬅️ Back` и `🏠 Main menu`), подсказка в конце, номер «48» из чата открывает карточку. |
+| `test_source_page_callback_redraws_whole_list` | Callback `src_page` от старых сообщений перерисовывает актуальный экран целиком (48 заметок); новые callback-страницы не создаются. |
 
 
 ### Восстановление списка источников и индексы
@@ -229,6 +229,7 @@ pytest tests -m "not integration" -q
 | --- | --- |
 | `test_source_screen_same_from_menu_and_note_back` | «🗂 Sources» и «⬅️ Back» из карточки (даже при пустом FSM после рестарта/поиска) открывают один и тот же экран: полный набор кнопок и `source_list` в FSMContext. |
 | `test_saved_source_alerts_on_invalid_index` | Индекс вне сохранённого списка (`[]`, `["Blog"]`, `["Blog", "News"]`) — alert SOURCE_LOST без падения. |
+| `test_source_delete_count_is_fresh_after_opening_source_screen` | Подтверждение удаления после открытия экрана источника использует актуальное число заметок. |
 
 ### Переименование и удаление
 

@@ -1,8 +1,8 @@
 """
 Хендлеры источников: добавление, нумерованный список, заметки источника,
 переименование и удаление. Модуль сам собирает ``sources_router``.
-Единый экран источника и переключение страниц идут через
-``notes_common.render_or_send`` (перерисовка сообщения кнопки или новое).
+Единый экран источника идёт через ``notes_common.render_or_send``; старые
+callback-кнопки страниц перерисовывают полный список.
 """
 
 from __future__ import annotations
@@ -175,18 +175,21 @@ async def cb_note_back(callback: types.CallbackQuery, state: FSMContext) -> None
         await send_error_message(callback, e)
 
 
+@sources_router.callback_query(F.data.startswith(f"{Cb.SRC_SHOW_NOTES}:"))
 @sources_router.callback_query(F.data.startswith(f"{Cb.SRC_NOTES}:"))
 async def cb_source_notes(callback: types.CallbackQuery, state: FSMContext) -> None:
     """Все заметки источника по алфавиту (TITLE без учёта регистра)."""
     await ack_callback(callback)
-    await state.clear()
-    source = Cb.parse_source(callback.data or "", Cb.SRC_NOTES)
-    if not source:
-        return
+    data = callback.data or ""
+    if data.startswith(f"{Cb.SRC_NOTES}:"):
+        await state.clear()
+        source = Cb.parse_source(data, Cb.SRC_NOTES)
+    else:
+        resolved = await _resolve_saved_source(callback, state, Cb.SRC_SHOW_NOTES)
+        source = resolved[1] if resolved is not None else None
     repo = repo_of(callback)
-    if repo is None:
-        return
-    await show_source_screen(callback, state, repo, source)
+    if source and repo is not None:
+        await show_source_screen(callback, state, repo, source)
 
 
 @sources_router.message(NoteStates.wait_source, F.text)
@@ -252,20 +255,30 @@ async def show_source_screen(
         sources, notes, headers = await asyncio.to_thread(
             repo.source_screen_data, source
         )
+        counts = (
+            await asyncio.to_thread(repo.list_sources_with_counts)
+            if state is not None
+            else []
+        )
     except Exception as e:
         await send_error_message(event, e)
         return
-    if state is not None:
-        await state.update_data(source_list=sources)
     index = _index_in(sources, source)
     if index is None:
         await show_main_menu(event, buttons.SOURCE_LOST, keyboards.back_to_main())
         return
     note_ids = [note.note_id for note in notes]
     if state is not None:
-        # Тот же список номеров, что и на «📖 Show all notes»: номер в чате
-        # открывает заметку и после возврата на экран источника.
-        await state.update_data(source_note_ids=note_ids)
+        count_by_source = {saved.strip().lower(): count for saved, count in counts}
+        count_by_source[source.strip().lower()] = len(notes)
+        await state.update_data(
+            source_list=sources,
+            source_counts=[
+                count_by_source.get(saved.strip().lower(), 0) for saved in sources
+            ],
+            # Номер из чата сохраняет соответствие с полным списком заметок.
+            source_note_ids=note_ids,
+        )
     text = _source_screen_text(source, notes, headers)
     if notes:
         text = text + "\n\n" + buttons.SOURCE_NOTES_NUMBER_HINT
@@ -304,22 +317,6 @@ async def cb_source_manage(callback: types.CallbackQuery, state: FSMContext) -> 
     """Нажатие на номер: заметки источника — сразу номерами и действиями."""
     await ack_callback(callback)
     resolved = await _resolve_saved_source(callback, state, Cb.SRC_MANAGE)
-    if resolved is None:
-        return
-    _, source, _ = resolved
-    repo = repo_of(callback)
-    if repo is None:
-        return
-    await show_source_screen(callback, state, repo, source)
-
-
-@sources_router.callback_query(F.data.startswith(f"{Cb.SRC_SHOW_NOTES}:"))
-async def cb_source_show_notes(
-    callback: types.CallbackQuery, state: FSMContext
-) -> None:
-    """Совместимость: старые сообщения с «📂 Show notes»."""
-    await ack_callback(callback)
-    resolved = await _resolve_saved_source(callback, state, Cb.SRC_SHOW_NOTES)
     if resolved is None:
         return
     _, source, _ = resolved
@@ -459,7 +456,6 @@ async def _go_to_renamed_source(
 ) -> None:
     """Список источников в FSM + единый экран источника нового имени."""
     counts = await asyncio.to_thread(repo.list_sources_with_counts)
-    await _remember_source_list(state, counts)
     if not new_source or not _source_note_count(new_source, counts):
         await show_sources_manage(event=message, repo=repo, state=state)
         return
@@ -514,7 +510,21 @@ async def cb_source_delete(callback: types.CallbackQuery, state: FSMContext) -> 
     resolved = await _resolve_saved_source(callback, state, Cb.SRC_DEL)
     if resolved is None:
         return
-    index, source, count = resolved
+    _, source, _ = resolved
+    repo = repo_of(callback)
+    if repo is None:
+        return
+    try:
+        counts = await asyncio.to_thread(repo.list_sources_with_counts)
+    except Exception as e:
+        await send_error_message(callback, e)
+        return
+    index = _index_in([name for name, _ in counts], source)
+    if index is None:
+        await alert(callback, buttons.SOURCE_LOST)
+        return
+    source, count = counts[index]
+    await _remember_source_list(state, counts)
     confirm = buttons.SOURCE_DELETE_CONFIRM.format(
         source=escape_html(source), count=count
     )

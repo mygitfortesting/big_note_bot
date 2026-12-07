@@ -79,7 +79,14 @@ def test_sources_menu_numbers_and_opens_actions(use_repo: UseRepo) -> None:
     keyboard = flat(action["reply_markup"])
     texts = [button.text for button in keyboard]
     datas = [button.callback_data for button in keyboard]
-    assert "1" not in texts
+    assert texts == [
+        buttons.SHOW_ALL_NOTES,
+        buttons.ADD_NOTE,
+        buttons.RENAME_SOURCE,
+        buttons.DELETE_SOURCE,
+        buttons.BACK,
+        buttons.TO_MAIN,
+    ]
     assert all(
         data in datas
         for data in (
@@ -89,20 +96,14 @@ def test_sources_menu_numbers_and_opens_actions(use_repo: UseRepo) -> None:
             Cb.src_del(0),
         )
     )
-    assert not [data for data in datas if data.startswith(f"{Cb.NOTE_VIEW}:")]
     assert state.data["source_note_ids"] == ["1"]
-    assert Cb.src_show_notes(0) not in datas
-    assert all(
-        label in texts for label in (buttons.RENAME_SOURCE, buttons.DELETE_SOURCE)
-    )
-    assert "📂 Show notes" not in texts
 
 
 def test_source_actions_legacy_show_notes(use_repo: UseRepo) -> None:
     """Старый callback «📂 Show notes» ведёт к единому экрану источника."""
     state = _open_sources(use_repo)
     show_callback = callback(Cb.src_show_notes(0))
-    asyncio.run(sources_handler.cb_source_show_notes(show_callback, state))
+    asyncio.run(sources_handler.cb_source_notes(show_callback, state))
 
     sent = show_callback.message.sent[-1]
     assert all(
@@ -440,8 +441,10 @@ def _many_notes(count: int, source: str = "Blog") -> list[list[str]]:
     ]
 
 
-def _open_notes_page(use_repo: UseRepo, count: int) -> tuple[FakeState, dict[str, Any]]:
-    """Источник с ``count`` заметками, открытый из «🗂 Sources»."""
+def _open_source_with_notes(
+    use_repo: UseRepo, count: int
+) -> tuple[FakeState, dict[str, Any]]:
+    """Экран источника с ``count`` заметками, открытый из «🗂 Sources»."""
     repo, _ = repo_for(_many_notes(count))
     use_repo(repo)
     state = FakeState()
@@ -457,9 +460,16 @@ def _text_buttons(markup: Any) -> tuple[list[str], list[str]]:
     return [str(b.text) for b in keyboard], [str(b.callback_data) for b in keyboard]
 
 
+def _assert_no_note_number_buttons(markup: Any) -> None:
+    """Номера заметок вводятся в чат, а не представлены кнопками."""
+    texts, datas = _text_buttons(markup)
+    assert not any(text.isdecimal() for text in texts)
+    assert not any(data.startswith(f"{Cb.NOTE_VIEW}:") for data in datas)
+
+
 def test_source_screen_shows_all_48_notes(use_repo: UseRepo) -> None:
     """48 заметок: экран источника показывает все, кнопок-номеров нет."""
-    state, first = _open_notes_page(use_repo, 48)
+    state, first = _open_source_with_notes(use_repo, 48)
 
     text = first["text"]
     assert "1. <code>Note 01</code>" in text
@@ -478,7 +488,7 @@ def test_source_screen_shows_all_48_notes(use_repo: UseRepo) -> None:
         buttons.BACK,
         buttons.TO_MAIN,
     ]
-    assert not [data for data in datas if data.startswith(f"{Cb.NOTE_VIEW}:")]
+    _assert_no_note_number_buttons(first["reply_markup"])
     assert not [data for data in datas if data.startswith(f"{Cb.SRC_PAGE}:")]
 
     # Полный список ID сохранён: номер в чате открывает нужную заметку.
@@ -491,8 +501,10 @@ def test_source_screen_shows_all_48_notes(use_repo: UseRepo) -> None:
 
 @pytest.mark.parametrize("count", [1, 40, 41])
 @pytest.mark.parametrize("source", ["Blog", "Resepies: Breakfast"])
-def test_single_page_has_no_paging(use_repo: UseRepo, count: int, source: str) -> None:
-    """Любой источник (в т.ч. с ':' в имени): нет пагинации и номеров."""
+def test_source_screen_shows_all_note_counts(
+    use_repo: UseRepo, count: int, source: str
+) -> None:
+    """Любое число заметок и имя с ':' отображаются без кнопок-номеров."""
     repo, _ = repo_for(_many_notes(count, source))
     use_repo(repo)
     state = FakeState()
@@ -502,15 +514,15 @@ def test_single_page_has_no_paging(use_repo: UseRepo, count: int, source: str) -
 
     sent = open_callback.message.sent[-1]
     assert f"{count}. <code>Note {count:02d}</code>" in sent["text"]
-    texts, datas = _text_buttons(sent["reply_markup"])
+    texts, _ = _text_buttons(sent["reply_markup"])
     assert not [text for text in texts if "▶️" in text or "◀️" in text]
-    assert not [data for data in datas if data.startswith(f"{Cb.NOTE_VIEW}:")]
+    _assert_no_note_number_buttons(sent["reply_markup"])
     assert buttons.SOURCE_NOTES_NUMBER_HINT in sent["text"]
 
 
 def test_show_all_notes_has_all_48_without_numbers(use_repo: UseRepo) -> None:
-    """«📖 Show all notes»: все карточки, без номеров и пагинации, подсказка."""
-    state, _ = _open_notes_page(use_repo, 48)
+    """«📖 Show all notes»: все карточки сразу и подсказка."""
+    state, _ = _open_source_with_notes(use_repo, 48)
     all_callback = callback(Cb.src_all_notes(0))
     asyncio.run(sources_handler.cb_source_all_notes(all_callback, state))
 
@@ -521,12 +533,12 @@ def test_show_all_notes_has_all_48_without_numbers(use_repo: UseRepo) -> None:
     texts, datas = _text_buttons(sent["reply_markup"])
     assert texts == [buttons.BACK, buttons.TO_MAIN]
     assert not [text for text in texts if "▶️" in text or "◀️" in text]
-    assert not [data for data in datas if data.startswith(f"{Cb.NOTE_VIEW}:")]
+    _assert_no_note_number_buttons(sent["reply_markup"])
     assert Cb.src_manage(0) in datas and Cb.TO_MAIN in datas
     assert text.endswith(buttons.SOURCE_NOTES_NUMBER_HINT)
     assert state.data["source_note_ids"] == [f"n{number}" for number in range(1, 49)]
 
-    # Номер из чата открывает заметку второй «страницы» без переключений.
+    # Номер из чата открывает заметку из полного списка.
     selected = message("48", user_id=1)
     asyncio.run(notes_handler.search_by_title(selected, state))
     assert "Note 48" in selected.sent[-1]["text"]
@@ -535,7 +547,7 @@ def test_show_all_notes_has_all_48_without_numbers(use_repo: UseRepo) -> None:
 @pytest.mark.parametrize("mode", ["a", "m"])
 def test_source_page_callback_redraws_whole_list(use_repo: UseRepo, mode: str) -> None:
     """Старые кнопки ``src_page`` перерисовывают экран всеми заметками."""
-    state, _ = _open_notes_page(use_repo, 48)
+    state, _ = _open_source_with_notes(use_repo, 48)
     page_callback = callback(Cb.src_page(0, 1, mode))
     asyncio.run(sources_handler.cb_source_page(page_callback, state))
 
@@ -546,7 +558,7 @@ def test_source_page_callback_redraws_whole_list(use_repo: UseRepo, mode: str) -
         assert buttons.SOURCE_NOTES_NUMBER_HINT in redrawn["text"]
     texts, datas = _text_buttons(redrawn["reply_markup"])
     assert not [data for data in datas if data.startswith(f"{Cb.SRC_PAGE}:")]
-    assert not [data for data in datas if data.startswith(f"{Cb.NOTE_VIEW}:")]
+    _assert_no_note_number_buttons(redrawn["reply_markup"])
     assert buttons.TO_MAIN in texts
 
 
@@ -578,3 +590,27 @@ def test_sources_menu_delete_flow(use_repo: UseRepo) -> None:
     data = rows_by_header(sheet)
     assert [row[SOURCE_HEADER] for row in data] == ["X"]
     assert state.data["source_list"] == ["X"]
+
+
+def test_source_delete_count_is_fresh_after_opening_source_screen(
+    use_repo: UseRepo,
+) -> None:
+    """Подтверждение удаления показывает число из актуального снимка."""
+    repo, _ = repo_for([note_row("1", "Blog", "a"), note_row("2", "Blog", "b")])
+    use_repo(repo)
+    state = FakeState()
+
+    asyncio.run(sources_handler.cb_source_notes(callback(Cb.src_notes("Blog")), state))
+    assert state.data["source_counts"] == [2]
+    repo.create("Blog", "Fresh")
+
+    delete_callback = callback(Cb.src_del(0))
+    asyncio.run(sources_handler.cb_source_delete(delete_callback, state))
+
+    assert (
+        "Notes that will be deleted: <b>3</b>"
+        in (delete_callback.message.sent[-1]["text"])
+    )
+    confirm_callback = callback(Cb.src_del_confirm(0))
+    asyncio.run(sources_handler.cb_source_delete_confirm(confirm_callback, state))
+    assert "Removed notes: <b>3</b>" in confirm_callback.message.sent[-2]["text"]

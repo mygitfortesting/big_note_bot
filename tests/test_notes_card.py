@@ -520,7 +520,7 @@ def test_search_ignores_commands(
     assert command_message.sent == []
 
 
-def test_source_note_number_opens_across_pages(use_repo: UseRepo) -> None:
+def test_source_note_number_opens_from_full_list(use_repo: UseRepo) -> None:
     """Номер из чата использует полный список всех заметок источника."""
     repo, _ = repo_for(
         [note_row(f"n{index}", "Blog", f"Note {index:02d}") for index in range(1, 49)]
@@ -532,7 +532,6 @@ def test_source_note_number_opens_across_pages(use_repo: UseRepo) -> None:
     asyncio.run(
         sources_handler.cb_source_all_notes(callback(Cb.src_all_notes(0)), state)
     )
-    asyncio.run(sources_handler.cb_source_page(callback(Cb.src_page(0, 1, "a")), state))
 
     selected = message("41", user_id=1)
     asyncio.run(notes_handler.search_by_title(selected, state))

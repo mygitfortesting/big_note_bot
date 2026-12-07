@@ -144,8 +144,6 @@ PHOTO_PROMPT = (
     "Send a screenshot as a photo — it will be stored in <b>SCREEN</b>:"
 )
 
-SOURCES_PROMPT = "📂 <b>Notes by source</b>\n\nChoose a source:"
-
 SOURCES_MANAGE_PROMPT = (
     "🗂 <b>Sources</b>\n\nTap a number to rename or delete that source:"
 )
@@ -167,7 +165,6 @@ NO_SOURCES = (
     "📂 <b>Notes by source</b>\n\nNo sources yet. Add one with <b>➕ Add note</b>."
 )
 NO_NOTES = "📭 There are no notes in <b>{source}</b> yet."
-NOTES_PROMPT = "📂 <b>{source}</b> — {count} note(s):"
 SOURCE_NOTES_NUMBER_HINT = "💬 Send the number of a note in chat to open it."
 
 NOTE_DELETED = "🗑 Note deleted."
