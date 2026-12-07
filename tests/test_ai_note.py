@@ -264,35 +264,44 @@ def test_extract_json_round_trip(raw: str, expected: dict[str, Any] | None) -> N
 
 
 @pytest.mark.parametrize(
-    ("needs_vision", "expected"),
+    "needs_vision",
     [
-        pytest.param(True, True, id="image-rejected"),
-        pytest.param(False, False, id="plain-error"),
+        pytest.param(True, id="image-rejected"),
+        pytest.param(False, id="plain-error"),
     ],
 )
 def test_vision_error_is_reported_only_for_photo(
-    ai_client: UseAi, needs_vision: bool, expected: bool
+    ai_client: UseAi, needs_vision: bool
 ) -> None:
     """Жалоба модели на картинку -> AiVisionError, но только когда прислали фото."""
     ai_client["error"] = "400: This model does not support image_url input"
     image = b"\xff\xd8jpeg" if needs_vision else None
 
-    with pytest.raises(Exception) as error:
-        AiNoteParser(_client(ai_client), "test-model").parse("", image=image)
+    if needs_vision:
+        with pytest.raises(ai_parser.AiVisionError):
+            AiNoteParser(_client(ai_client), "test-model").parse("", image=image)
+    else:
+        with pytest.raises(
+            RuntimeError, match="400: This model does not support image_url input"
+        ):
+            AiNoteParser(_client(ai_client), "test-model").parse("", image=image)
 
-    assert isinstance(error.value, ai_parser.AiVisionError) is expected
 
-
-@pytest.mark.parametrize("mode", ["error", "page"])
-def test_link_page_falls_back_to_url(
-    monkeypatch: pytest.MonkeyPatch, ai_client: UseAi, mode: str
+@pytest.mark.parametrize(
+    ("page_title", "page_body"),
+    [
+        pytest.param("Page title", "Page body", id="page-fetched"),
+        pytest.param("", "", id="page-unavailable"),
+    ],
+)
+def test_link_page_content_is_included_in_model_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+    ai_client: UseAi,
+    page_title: str,
+    page_body: str,
 ) -> None:
-    """Ссылка: заголовок и текст страницы уходят в модель, а при 403 — сама ссылка."""
-    monkeypatch.setattr(
-        ai_parser,
-        "fetch_page",
-        (lambda url: ("Page title", "Page body") if mode == "page" else ("", "")),
-    )
+    """В модель уходят URL и доступное содержимое страницы, если оно есть."""
+    monkeypatch.setattr(ai_parser, "fetch_page", lambda url: (page_title, page_body))
 
     draft = AiNoteParser(_client(ai_client), "test-model").parse(
         "https://example.com", sources=["Blog"], columns=["PRICE"]
@@ -301,8 +310,8 @@ def test_link_page_falls_back_to_url(
     user_text = ai_client["calls"][-1]["messages"][1]["content"][0]["text"]
 
     assert user_text.startswith("URL: https://example.com")
-    assert ("Page title" in user_text) is (mode == "page")
-    # Модель отвечает валидным JSON в обоих режимах — заголовок из ответа.
+    assert ("Page title" in user_text) is bool(page_title)
+    assert ("Page body" in user_text) is bool(page_body)
     assert draft.title == "AI title"
 
 
@@ -778,6 +787,8 @@ def test_fetch_page_pins_checked_ip_and_preserves_host_and_tls(
         pool = adapter.get_connection(url)
         pools.append(pool)
         connection = pool.ConnectionCls(host=pool.host, port=pool.port, **pool.conn_kw)
+        # Session.get подменён; локально вызываем приватный метод пула,
+        # чтобы без сети проверить адрес, переданный реальному сокетному слою.
         assert connection._new_conn() is not None
         assert kwargs["headers"]["Host"] == "example.com"
         return _Response(text="<title>Safe</title><p>Page body</p>")
@@ -795,12 +806,8 @@ def test_fetch_page_pins_checked_ip_and_preserves_host_and_tls(
     pool = pools[0]
     assert pool.host == "example.com"
     assert pool.assert_hostname == "example.com"
-    assert pool.conn_kw["pinned_ip"] == "93.184.216.34"
     assert pool.conn_kw["server_hostname"] == "example.com"
     assert pool.cert_reqs == ai_parser.ssl.CERT_REQUIRED
-    connection = pool.ConnectionCls(host=pool.host, port=pool.port, **pool.conn_kw)
-    assert connection.host == "example.com"
-    assert connection.server_hostname == "example.com"
 
 
 def test_fetch_page_does_not_reresolve_after_dns_rebinding(

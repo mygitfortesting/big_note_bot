@@ -91,25 +91,6 @@ def test_screen_can_be_renamed_but_not_deleted() -> None:
     assert sheet.rows[0][screen_col - 1] == "SCREENSHOT"
 
 
-def test_user_column_is_inserted_before_comment() -> None:
-    """Новая колонка вставляется перед STATUS (и COMMENT), а не в конец."""
-    service, sheet = columns_for([])
-
-    service.add("PRICE")
-
-    assert sheet.rows[0] == [
-        "ID",
-        "SOURCE",
-        "TITLE",
-        "DESCRIPTION",
-        "URL",
-        "SCREEN",
-        "PRICE",
-        "STATUS",
-        "COMMENT",
-    ]
-
-
 def test_user_column_can_be_renamed_and_deleted() -> None:
     """Пользовательскую колонку можно переименовать и удалить."""
     service, sheet = columns_for([])
@@ -253,12 +234,22 @@ def test_status_column_cannot_be_deleted_or_renamed() -> None:
 
 
 def test_new_column_goes_before_status() -> None:
-    """Новая колонка вставляется перед STATUS, который остаётся перед COMMENT."""
+    """Новая колонка вставляется перед STATUS в полной шапке листа."""
     service, sheet = columns_for([])
 
     service.add("PRICE")
 
-    assert sheet.rows[0][-3:] == ["PRICE", STATUS_HEADER, COMMENT_HEADER]
+    assert sheet.rows[0] == [
+        ID_HEADER,
+        SOURCE_HEADER,
+        TITLE_HEADER,
+        "DESCRIPTION",
+        "URL",
+        SCREEN_HEADER,
+        "PRICE",
+        STATUS_HEADER,
+        COMMENT_HEADER,
+    ]
 
 
 def test_reorder_keeps_status_before_comment() -> None:

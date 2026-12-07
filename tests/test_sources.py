@@ -99,13 +99,29 @@ def test_sources_menu_numbers_and_opens_actions(use_repo: UseRepo) -> None:
     assert state.data["source_note_ids"] == ["1"]
 
 
-def test_source_actions_legacy_show_notes(use_repo: UseRepo) -> None:
-    """Старый callback «📂 Show notes» ведёт к единому экрану источника."""
-    state = _open_sources(use_repo)
-    show_callback = callback(Cb.src_show_notes(0))
-    asyncio.run(sources_handler.cb_source_notes(show_callback, state))
+@pytest.mark.parametrize(
+    "route",
+    [
+        pytest.param("src_show_notes", id="show-notes"),
+        pytest.param("src_notes", id="legacy-notes"),
+    ],
+)
+def test_source_notes_routes_show_same_numbered_screen(
+    use_repo: UseRepo, route: str
+) -> None:
+    """Оба legacy callback открывают единый нумерованный экран источника."""
+    if route == "src_show_notes":
+        state = _open_sources(use_repo)
+        source_callback = callback(Cb.src_show_notes(0))
+    else:
+        repo, _ = repo_for([note_row("1", "Blog", "a"), note_row("2", "Blog", "b")])
+        use_repo(repo)
+        state = FakeState()
+        source_callback = callback(Cb.src_notes("Blog"))
 
-    sent = show_callback.message.sent[-1]
+    asyncio.run(sources_handler.cb_source_notes(source_callback, state))
+
+    sent = source_callback.message.sent[-1]
     assert all(
         part in sent["text"]
         for part in (
@@ -115,14 +131,19 @@ def test_source_actions_legacy_show_notes(use_repo: UseRepo) -> None:
             "Choose an action:",
         )
     )
-    texts = [button.text for button in flat(sent["reply_markup"])]
-    assert texts == [
+    keyboard = flat(sent["reply_markup"])
+    assert [button.text for button in keyboard] == [
         buttons.SHOW_ALL_NOTES,
         buttons.ADD_NOTE,
         buttons.RENAME_SOURCE,
         buttons.DELETE_SOURCE,
         buttons.BACK,
         buttons.TO_MAIN,
+    ]
+    assert not [
+        button.callback_data
+        for button in keyboard
+        if button.callback_data.startswith(f"{Cb.NOTE_VIEW}:")
     ]
 
 
@@ -204,37 +225,6 @@ def test_source_actions_show_all_notes(use_repo: UseRepo) -> None:
             Cb.src_manage(0),
             Cb.TO_MAIN,
         )
-    )
-
-
-def test_notes_list_is_numbered_with_code_names(use_repo: UseRepo) -> None:
-    """Legacy «src_notes» открывает тот же единый экран источника."""
-    repo, _ = repo_for(
-        [note_row("a1", "Blog", "FlexiTech"), note_row("b2", "Blog", "Yandex")]
-    )
-    use_repo(repo)
-    notes_callback = callback(Cb.src_notes("Blog"))
-
-    asyncio.run(sources_handler.cb_source_notes(notes_callback, FakeState()))
-
-    sent = notes_callback.message.sent[-1]
-    assert "<b>Blog</b>" in sent["text"]
-    # Уже не кнопки-номера: заметки в тексте, открытие — номером из чата.
-    keyboard = flat(sent["reply_markup"])
-    texts = [button.text for button in keyboard]
-    datas = [button.callback_data for button in keyboard]
-    assert texts == [
-        buttons.SHOW_ALL_NOTES,
-        buttons.ADD_NOTE,
-        buttons.RENAME_SOURCE,
-        buttons.DELETE_SOURCE,
-        buttons.BACK,
-        buttons.TO_MAIN,
-    ]
-    assert not [data for data in datas if data.startswith(f"{Cb.NOTE_VIEW}:")]
-    assert all(
-        label in texts
-        for label in (buttons.ADD_NOTE, buttons.RENAME_SOURCE, buttons.DELETE_SOURCE)
     )
 
 
@@ -500,12 +490,9 @@ def test_source_screen_shows_all_48_notes(use_repo: UseRepo) -> None:
 
 
 @pytest.mark.parametrize("count", [1, 40, 41])
-@pytest.mark.parametrize("source", ["Blog", "Resepies: Breakfast"])
-def test_source_screen_shows_all_note_counts(
-    use_repo: UseRepo, count: int, source: str
-) -> None:
-    """Любое число заметок и имя с ':' отображаются без кнопок-номеров."""
-    repo, _ = repo_for(_many_notes(count, source))
+def test_source_screen_shows_all_note_counts(use_repo: UseRepo, count: int) -> None:
+    """Граничные количества заметок отображаются без кнопок-номеров."""
+    repo, _ = repo_for(_many_notes(count))
     use_repo(repo)
     state = FakeState()
     asyncio.run(sources_handler.cb_manage_sources(callback(Cb.MENU_SOURCES), state))

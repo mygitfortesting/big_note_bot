@@ -110,13 +110,12 @@ pytest tests -m "not integration" -q
 | `test_comment_column_is_protected` | COMMENT — последняя защищённая колонка. |
 | `test_status_column_sits_before_comment` | STATUS — последняя колонка перед COMMENT (ID, SOURCE, TITLE — в начале). |
 | `test_status_column_cannot_be_deleted_or_renamed` | STATUS служебная: удалить и переименовать нельзя (`protected_columns`). |
-| `test_new_column_goes_before_status` | Новая колонка вставляется перед STATUS, а STATUS — перед COMMENT. |
+| `test_new_column_goes_before_status` | Новая колонка PRICE вставляется перед STATUS в полной шапке; ID/SOURCE/TITLE остаются первыми, COMMENT — последним. |
 | `test_reorder_keeps_status_before_comment` | Полный порядок с STATUS не перед COMMENT — `ValueError`; допустимая перестановка оставляет STATUS перед COMMENT. |
 | `test_reorder_middle_keeps_status_outside_middle` | STATUS не входит в переставляемые (средние) колонки. |
 | `test_comment_stays_last_after_reorder` | COMMENT остаётся последней после перестановки. |
 | `test_leading_columns_cannot_be_renamed` | Служебные первые колонки нельзя переименовать. |
 | `test_screen_can_be_renamed_but_not_deleted` | SCREEN переименовывается, но не удаляется: после переименования слот находится перед STATUS/COMMENT (`screen_slot_index`), а не по последней позиции перед COMMENT. |
-| `test_user_column_is_inserted_before_comment` | Новая колонка вставляется перед COMMENT. |
 | `test_user_column_can_be_renamed_and_deleted` | Пользовательскую колонку можно переименовать и удалить. |
 | `test_reorder_rejects_moving_leading_columns` | Полный порядок не двигает ID, SOURCE, TITLE. |
 | `test_reorder_keeps_data` | Перестановка колонок переносит данные вместе с шапкой. |
@@ -224,10 +223,9 @@ pytest tests -m "not integration" -q
 | --- | --- |
 | `test_new_source_is_added_as_blank_source` | Источник сохраняется сразу болванкой без ID и TITLE. |
 | `test_sources_menu_numbers_and_opens_actions` | «🗂 Sources» нумерует источники и открывает единый экран источника (все заметки номерами в тексте + действия). |
-| `test_source_actions_legacy_show_notes` | Старый callback «📂 Show notes» ведёт к списку заметок. |
+| `test_source_notes_routes_show_same_numbered_screen` | Оба маршрута (`src_show_notes` и legacy `src_notes:<source>`) открывают общий экран с нумерованными заметками и одинаковой клавиатурой действий; `src_notes` проверяется с пустым FSM. |
 | `test_empty_source_manage_screen` | Экран источника без заметок: заголовок и действия с подписями. |
 | `test_source_actions_show_all_notes` | «📖 Show all notes» выводит полные карточки источника и подсказку `SOURCE_NOTES_NUMBER_HINT`; на клавиатуре только `⬅️ Back` и `🏠 Main menu` (кнопок-номеров нет). |
-| `test_notes_list_is_numbered_with_code_names` | Legacy `src_notes:<source>` открывает тот же единый экран: заметки в тексте номерами, нет `Cb.note_view`, полный набор действий (`Show all notes`, `Add note`, `Edit source`, `Delete source`). |
 | `test_source_with_colon_opens_notes_from_buttons` | Источник `Resepies: Breakfast`: номер из «🗂 Sources» открывает его заметки (номера в тексте, `source_note_ids` в FSM, без кнопок-номеров), а `Cb.note_back(note_id)` возвращает в тот же источник без обрезки имени. |
 | `test_notes_list_edit_source_button_starts_rename` | «✏️ Edit source» с единого экрана запускает переименование. |
 | `test_source_actions_add_note_skips_source_choice` | «➕ Add note» пропускает выбор источника и сразу просит TITLE. |
@@ -237,7 +235,7 @@ pytest tests -m "not integration" -q
 | Тест | Проверяемое правило |
 | --- | --- |
 | `test_source_screen_shows_all_48_notes` | 48 заметок без обрезки до `PAGE_SIZE`: на экране источника есть «1.» и «48.», внизу `SOURCE_NOTES_NUMBER_HINT`, на клавиатуре только действия и навигация (`Cb.note_view` и `Cb.src_page` отсутствуют), `source_note_ids` хранит все 48 ID, номер «41» из чата открывает нужную заметку. |
-| `test_source_screen_shows_all_note_counts` | Любой источник (1, 40, 41 заметка; имя с `:`) отображается целиком, подсказка в тексте, кнопок-номеров нет. |
+| `test_source_screen_shows_all_note_counts` | Граничные количества (1, 40 и 41 заметка) отображаются целиком, подсказка в тексте, кнопок-номеров нет; источник с `:` покрыт отдельным тестом. |
 | `test_show_all_notes_has_all_48_without_numbers` | «📖 Show all notes» выводит карточки `1..48` сразу (только `⬅️ Back` и `🏠 Main menu`), подсказка в конце, номер «48» из чата открывает карточку. |
 | `test_source_page_callback_redraws_whole_list` | Callback `src_page` от старых сообщений перерисовывает актуальный экран целиком (48 заметок); новые callback-страницы не создаются. |
 | `test_source_screen_shows_status_icons` | Значок статуса 🗓/⏳/✅/❌ стоит перед названием заметки; у заметок без статуса и с `Empty` значка нет; нумерация сквозная, `source_note_ids` полный. |
@@ -300,9 +298,9 @@ async-клиент не годится. Сценарии собираются х
 | Тест | Проверяемое правило |
 | --- | --- |
 | `test_extract_json_round_trip` | Строгий JSON читается и в обёртке ```` ```json ````, и с текстом вокруг объекта (сравнение целиком), а текст без объекта, пустая строка и JSON-массив — `AiDraftError` (один параметризованный тест). |
-| `test_vision_error_is_reported_only_for_photo` | Жалоба модели на картинку — `AiVisionError` только когда присланно фото; без фото — исходная ошибка провайдера. |
+| `test_vision_error_is_reported_only_for_photo` | Жалоба модели на картинку — `AiVisionError` только когда прислано фото; без фото проверяется исходный `RuntimeError` провайдера с сообщением об ошибке. |
 | `test_link_without_json_falls_back_to_base_draft` | Закрытая ссылка (`lnkd.in`) и ответ без JSON: возвращается черновик ссылки (`title` = URL), `URL` заполняется при наличии колонки, `file_id` фото не теряется. |
-| `test_link_page_falls_back_to_url` | Ссылка: заголовок и текст страницы уходят в модель, при ошибке сети — только URL; заголовок берётся из валидного ответа модели. |
+| `test_link_page_content_is_included_in_model_prompt` | URL всегда передаётся модели; заголовок и текст страницы добавляются, когда страница доступна, и не добавляются при пустом результате загрузки. |
 | `test_parse_keeps_only_known_columns_and_file_id` | `fields` фильтруются строго по шапке листа, `file_id` фото уходит в черновик (SCREEN). |
 | `test_parse_accepts_legacy_reply_shapes` | Старые ответы модели (`extra_fields` и плоские ключи) по-прежнему разбираются. |
 | `test_parse_sends_photo_as_image_url` | Фото передаётся как `image_url` (`data:image/jpeg;base64,...`). |
@@ -317,7 +315,7 @@ async-клиент не годится. Сценарии собираются х
 | `test_fetch_page_blocks_unsafe_urls` | `_is_safe_public_url` и `fetch_page` отвергают loopback, localhost, link-local, private, multicast, reserved, `file://`, `ftp://` и URL без host; сетевой запрос при этом не отправляется. |
 | `test_is_safe_public_url_fails_on_dns_error` | `socket.gaierror` при резолве — адрес считается небезопасным (`False`). |
 | `test_fetch_page_blocks_redirect_to_private_ip` | Редирект на `169.254.169.254` блокируется: запрос идёт с `allow_redirects=False`, второго запроса нет. |
-| `test_fetch_page_pins_checked_ip_and_preserves_host_and_tls` | Проверенный IP используется сокетом, исходное имя — в `Host`, SNI и проверке TLS-сертификата. |
+| `test_fetch_page_pins_checked_ip_and_preserves_host_and_tls` | Проверенный IP доходит до сокетного слоя, исходное имя сохраняется в `Host`, SNI и проверке TLS-сертификата; приватный вызов пула изолирован в подменённом сетевом запросе. |
 | `test_fetch_page_does_not_reresolve_after_dns_rebinding` | Host разрешается один раз; последующая подмена DNS на loopback не меняет закреплённый адрес соединения. |
 | `test_fetch_page_rejects_mixed_public_and_private_dns_answers` | Hostname полностью блокируется, если среди DNS-ответов есть хотя бы один приватный адрес. |
 
