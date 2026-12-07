@@ -155,7 +155,7 @@ def wizard_next_button(note_id: str) -> InlineKeyboardButton:
 
 
 def wizard_done_button(note_id: str) -> InlineKeyboardButton:
-    """«✅ Done» — закончить мастер заметки ``note_id`` и открыть карточку."""
+    """«💚 Done» — закончить мастер заметки ``note_id`` и открыть карточку."""
     return _button(buttons.DONE_NOTE, Cb.wizard_done(note_id))
 
 
