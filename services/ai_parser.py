@@ -469,8 +469,8 @@ class _PinnedConnectionMixin:
         super().__init__(*args, **kwargs)
 
     def _new_conn(self) -> Any:
+        connection = cast(HTTPConnection, self)
         try:
-            connection = cast(HTTPConnection, self)
             return create_connection(
                 (self._pinned_ip, connection.port),
                 connection.timeout,
@@ -479,7 +479,7 @@ class _PinnedConnectionMixin:
             )
         except OSError as error:
             raise NewConnectionError(
-                self, f"Failed to establish a new connection: {error}"
+                connection, f"Failed to establish a new connection: {error}"
             ) from error
 
 
