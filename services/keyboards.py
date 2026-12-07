@@ -491,13 +491,7 @@ def note_card(
     ``status``: выбранный статус отмечен «✓», а сброс очищает ячейку.
     """
     back_button = note_source_back_button(note_id) if source else cancel_row()
-    rows: list[list[InlineKeyboardButton]] = [
-        [
-            note_edit_menu_button(note_id),
-            note_photo_button(note_id),
-            note_delete_ask_button(note_id),
-        ],
-    ]
+    rows: list[list[InlineKeyboardButton]] = []
     if status:
         rows.extend(
             [
@@ -505,6 +499,13 @@ def note_card(
                 [note_status_clear_button(note_id)],
             ]
         )
+    rows.append(
+        [
+            note_edit_menu_button(note_id),
+            note_photo_button(note_id),
+            note_delete_ask_button(note_id),
+        ]
+    )
     navigation = []
     if prev_note_id:
         navigation.append(note_prev_button(note_id))
@@ -520,8 +521,7 @@ def note_delete_confirm(note_id: str, source: str) -> InlineKeyboardMarkup:
     """Подтверждение удаления заметки."""
     return _markup(
         [
-            [note_delete_button(note_id)],
-            [note_view_back_button(note_id, source)],
+            [note_view_back_button(note_id, source), note_delete_button(note_id)],
         ]
     )
 
