@@ -27,11 +27,19 @@ import json
 import logging
 import re
 import socket
+import ssl
 import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from typing import Any, Iterator, Protocol, Sequence
+from typing import Any, Iterator, Protocol, Sequence, cast
 from urllib.parse import urljoin, urlparse
+
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import NewConnectionError
+from urllib3.util.connection import create_connection
 
 logger = logging.getLogger(__name__)
 
@@ -402,67 +410,201 @@ class _PageParser(HTMLParser):
             self.chunks.append(data)
 
 
-def _is_safe_public_url(url: str) -> bool:
-    """
-    Безопасен ли адрес для сетевого запроса (защита от SSRF).
-
-    True только для ``http``/``https`` с непустым hostname, все IP-адреса
-    которого публичные (``ip.is_global``). Локальные, приватные, link-local
-    (``169.254.169.254``), multicast и зарезервированные адреса, а также
-    сбой DNS (``socket.gaierror``) дают False — запрос делать нельзя.
-    """
+def _resolve_safe_public_ips(url: str) -> tuple[str, ...]:
+    """Разрешённые IP для URL; пустой результат означает запрет запроса."""
     try:
         parsed = urlparse((url or "").strip())
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            return False
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            return ()
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         try:
             infos = socket.getaddrinfo(parsed.hostname, port, proto=socket.IPPROTO_TCP)
         except socket.gaierror:
-            return False
+            return ()
         if not infos:
-            return False
+            return ()
+        addresses: list[str] = []
         for info in infos:
             raw_address = info[4][0]
             if not isinstance(raw_address, str):
-                continue
+                return ()
             address = raw_address.split("%", 1)[0]
             try:
                 ip = ipaddress.ip_address(address)
             except ValueError:
-                return False
-            if not ip.is_global:
-                return False
-        return True
+                return ()
+            if (
+                not ip.is_global
+                or ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_multicast
+                or ip.is_reserved
+                or ip.is_unspecified
+            ):
+                return ()
+            normalized = str(ip)
+            if normalized not in addresses:
+                addresses.append(normalized)
+        return tuple(addresses)
     except ValueError:  # некорректный порт/URL
-        return False
+        return ()
+
+
+def _is_safe_public_url(url: str) -> bool:
+    """Безопасен ли адрес для запроса: все DNS-ответы должны быть публичными."""
+    return bool(_resolve_safe_public_ips(url))
+
+
+class _PinnedConnectionMixin:
+    """Соединяет сокет с уже проверенным IP, сохраняя исходный hostname."""
+
+    def __init__(self, *args: Any, pinned_ip: str, **kwargs: Any) -> None:
+        self._pinned_ip = pinned_ip
+        super().__init__(*args, **kwargs)
+
+    def _new_conn(self) -> Any:
+        try:
+            connection = cast(HTTPConnection, self)
+            return create_connection(
+                (self._pinned_ip, connection.port),
+                connection.timeout,
+                source_address=connection.source_address,
+                socket_options=connection.socket_options,
+            )
+        except OSError as error:
+            raise NewConnectionError(
+                self, f"Failed to establish a new connection: {error}"
+            ) from error
+
+
+class _PinnedHTTPConnection(_PinnedConnectionMixin, HTTPConnection):
+    pass
+
+
+class _PinnedHTTPSConnection(_PinnedConnectionMixin, HTTPSConnection):
+    pass
+
+
+class _PinnedHTTPConnectionPool(HTTPConnectionPool):
+    ConnectionCls = _PinnedHTTPConnection
+
+
+class _PinnedHTTPSConnectionPool(HTTPSConnectionPool):
+    ConnectionCls = _PinnedHTTPSConnection
+
+
+class _PinnedHTTPAdapter(HTTPAdapter):
+    """Requests adapter with a pinned destination and hostname-based TLS."""
+
+    def __init__(self, pinned_ip: str) -> None:
+        super().__init__(pool_connections=1, pool_maxsize=1, max_retries=0)
+        self._pinned_ip = pinned_ip
+
+    def _pool(
+        self,
+        url: str,
+        verify: bool | str = True,
+        cert: Any = None,
+    ) -> HTTPConnectionPool:
+        parsed = urlparse(url)
+        host = parsed.hostname
+        if not host:
+            raise requests.exceptions.InvalidURL("URL has no hostname")
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if parsed.scheme == "https":
+            pool_options: dict[str, Any] = {
+                "assert_hostname": host,
+                "server_hostname": host,
+                "cert_reqs": ssl.CERT_REQUIRED if verify else ssl.CERT_NONE,
+            }
+            if isinstance(verify, str):
+                pool_options["ca_certs"] = verify
+            if cert:
+                if isinstance(cert, tuple):
+                    pool_options["cert_file"] = cert[0]
+                    if len(cert) > 1:
+                        pool_options["key_file"] = cert[1]
+                else:
+                    pool_options["cert_file"] = cert
+            return _PinnedHTTPSConnectionPool(
+                host,
+                port=port,
+                pinned_ip=self._pinned_ip,
+                **pool_options,
+            )
+        return _PinnedHTTPConnectionPool(host, port=port, pinned_ip=self._pinned_ip)
+
+    def get_connection(self, url: str, proxies: Any = None) -> HTTPConnectionPool:
+        if proxies:
+            raise requests.exceptions.InvalidURL("Proxies are not allowed")
+        return self._pool(url)
+
+    def get_connection_with_tls_context(
+        self,
+        request: Any,
+        verify: bool | str,
+        proxies: Any = None,
+        cert: Any = None,
+    ) -> HTTPConnectionPool:
+        if proxies:
+            raise requests.exceptions.InvalidURL("Proxies are not allowed")
+        return self._pool(request.url, verify, cert)
 
 
 def fetch_page(url: str) -> tuple[str, str]:
     """
     (заголовок, текст) веб-страницы по ссылке.
 
-    Перед запросом адрес проверяется на SSRF (``_is_safe_public_url``), а
-    редиректы проходятся вручную: каждый новый адрес тоже проверяется, чтобы
-    переход на ``127.0.0.1`` или ``169.254.169.254`` был заблокирован.
-    При любой ошибке сети (403, таймаут, битый HTML) возвращает пустые
-    строки: разбор продолжится по самой ссылке, бот не падает.
+    Все DNS-ответы проверяются до запроса, а соединение закрепляется за одним
+    из этих IP. Исходный hostname сохраняется для Host, TLS SNI и проверки
+    сертификата; переменные окружения прокси отключены. Редиректы проходят
+    ту же проверку заново. При ошибке сети или запрещённом адресе возвращает
+    пустые строки: разбор продолжится по самой ссылке, бот не падает.
     """
-    try:
-        import requests
-    except Exception:
-        return "", ""
     target = (url or "").strip()
     for _ in range(_MAX_REDIRECTS + 1):
-        if not _is_safe_public_url(target):
+        addresses = _resolve_safe_public_ips(target)
+        if not addresses:
+            return "", ""
+        parsed = urlparse(target)
+        host_header = parsed.hostname or ""
+        if ":" in host_header:
+            host_header = f"[{host_header}]"
+        else:
+            host_header = host_header.encode("idna").decode("ascii")
+        if parsed.port is not None:
+            host_header = f"{host_header}:{parsed.port}"
+        headers = {
+            "User-Agent": "Mozilla/5.0 (compatible; BigNoteBot/1.0)",
+            "Host": host_header,
+        }
+        response = None
+        last_error: Exception | None = None
+        for address in addresses:
+            try:
+                with requests.Session() as session:
+                    session.trust_env = False
+                    session.mount(parsed.scheme + "://", _PinnedHTTPAdapter(address))
+                    response = session.get(
+                        target,
+                        timeout=PAGE_TIMEOUT,
+                        headers=headers,
+                        allow_redirects=False,
+                    )
+                break
+            except Exception as error:
+                last_error = error
+        if response is None:
+            if last_error is not None:
+                logger.debug("Could not fetch page %s: %s", target, last_error)
             return "", ""
         try:
-            response = requests.get(
-                target,
-                timeout=PAGE_TIMEOUT,
-                headers={"User-Agent": "Mozilla/5.0 (compatible; BigNoteBot/1.0)"},
-                allow_redirects=False,
-            )
             if getattr(response, "status_code", 200) in _REDIRECT_STATUSES:
                 location = (getattr(response, "headers", {}) or {}).get("Location")
                 if not location:
@@ -471,8 +613,13 @@ def fetch_page(url: str) -> tuple[str, str]:
                 continue
             response.raise_for_status()
             title, text = _clean_html(response.text or "")
-        except Exception:
+        except Exception as error:
+            logger.debug("Could not process page %s: %s", target, error)
             return "", ""
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
         return title, text[:PAGE_TEXT_LIMIT]
     return "", ""
 

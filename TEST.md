@@ -279,9 +279,12 @@ async-клиент не годится. Сценарии собираются х
 
 | Тест | Проверяемое правило |
 | --- | --- |
-| `test_fetch_page_blocks_unsafe_urls` | `_is_safe_public_url` и `fetch_page` отвергают `127.0.0.1`, `localhost`, `169.254.169.254`, `10.0.0.1`, `file://`, `ftp://` и URL без host; `requests.get` при этом не вызывается (`blocked_requests == []`). |
+| `test_fetch_page_blocks_unsafe_urls` | `_is_safe_public_url` и `fetch_page` отвергают loopback, localhost, link-local, private, multicast, reserved, `file://`, `ftp://` и URL без host; сетевой запрос при этом не отправляется. |
 | `test_is_safe_public_url_fails_on_dns_error` | `socket.gaierror` при резолве — адрес считается небезопасным (`False`). |
 | `test_fetch_page_blocks_redirect_to_private_ip` | Редирект на `169.254.169.254` блокируется: запрос идёт с `allow_redirects=False`, второго запроса нет. |
+| `test_fetch_page_pins_checked_ip_and_preserves_host_and_tls` | Проверенный IP используется сокетом, исходное имя — в `Host`, SNI и проверке TLS-сертификата. |
+| `test_fetch_page_does_not_reresolve_after_dns_rebinding` | Host разрешается один раз; последующая подмена DNS на loopback не меняет закреплённый адрес соединения. |
+| `test_fetch_page_rejects_mixed_public_and_private_dns_answers` | Hostname полностью блокируется, если среди DNS-ответов есть хотя бы один приватный адрес. |
 
 ### Бюджет каскада (`CASCADE_TIMEOUT`)
 

@@ -660,16 +660,16 @@ class _Response:
 
 @pytest.fixture()
 def blocked_requests(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    """``requests.get`` подменён: небезопасный URL не должен его вызвать."""
+    """Запросы requests подменены: небезопасный URL не должен их вызвать."""
     import requests
 
     calls: list[Any] = []
 
-    def _get(*args: Any, **kwargs: Any) -> _Response:
+    def _get(_session: Any, *args: Any, **kwargs: Any) -> _Response:
         calls.append((args, kwargs))
         return _Response(text="<title>Secret</title><p>body</p>")
 
-    monkeypatch.setattr(requests, "get", _get)
+    monkeypatch.setattr(requests.Session, "get", _get)
     return calls
 
 
@@ -681,6 +681,9 @@ def blocked_requests(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         pytest.param(
             "http://169.254.169.254/latest/meta-data/", id="link-local-metadata"
         ),
+        pytest.param("http://[::1]/", id="ipv6-loopback"),
+        pytest.param("http://224.0.0.1/", id="multicast"),
+        pytest.param("http://192.0.2.1/", id="reserved"),
         pytest.param("file:///etc/passwd", id="file-scheme"),
         pytest.param("http://10.0.0.1/", id="private-ip"),
         pytest.param("ftp://example.com/", id="ftp-scheme"),
@@ -722,19 +725,117 @@ def test_fetch_page_blocks_redirect_to_private_ip(
             address = "93.184.216.34"
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
 
-    def _get(url: str, **kwargs: Any) -> _Response:
+    def _get(_session: Any, url: str, **kwargs: Any) -> _Response:
         blocked_requests.append((url, kwargs))
         return _Response(
             status_code=302, headers={"Location": "http://169.254.169.254/"}
         )
 
     monkeypatch.setattr(ai_parser.socket, "getaddrinfo", _getaddrinfo)
-    monkeypatch.setattr(requests, "get", _get)
+    monkeypatch.setattr(requests.Session, "get", _get)
 
     assert ai_parser.fetch_page("https://example.com/post") == ("", "")
     assert [call[0] for call in blocked_requests] == ["https://example.com/post"]
     # Редиректы не глотает requests: только явный запрос без автоследования.
     assert blocked_requests[0][1]["allow_redirects"] is False
+
+
+def test_fetch_page_pins_checked_ip_and_preserves_host_and_tls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Безопасный DNS-ответ становится адресом сокета, Host и TLS остаются hostname."""
+    import requests
+
+    resolved: list[str] = []
+    connected: list[tuple[str, int]] = []
+    pools: list[Any] = []
+
+    def _resolve(host: str, port: int, *args: Any, **kwargs: Any) -> list[Any]:
+        resolved.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    def _connect(address: tuple[str, int], *args: Any, **kwargs: Any) -> object:
+        connected.append(address)
+        return object()
+
+    def _get(session: Any, url: str, **kwargs: Any) -> _Response:
+        adapter = session.get_adapter(url)
+        pool = adapter.get_connection(url)
+        pools.append(pool)
+        connection = pool.ConnectionCls(host=pool.host, port=pool.port, **pool.conn_kw)
+        assert connection._new_conn() is not None
+        assert kwargs["headers"]["Host"] == "example.com"
+        return _Response(text="<title>Safe</title><p>Page body</p>")
+
+    monkeypatch.setattr(ai_parser.socket, "getaddrinfo", _resolve)
+    monkeypatch.setattr(ai_parser, "create_connection", _connect)
+    monkeypatch.setattr(requests.Session, "get", _get)
+
+    assert ai_parser.fetch_page("https://example.com/article") == (
+        "Safe",
+        "Page body",
+    )
+    assert resolved == ["example.com"]
+    assert connected == [("93.184.216.34", 443)]
+    pool = pools[0]
+    assert pool.host == "example.com"
+    assert pool.assert_hostname == "example.com"
+    assert pool.conn_kw["pinned_ip"] == "93.184.216.34"
+    assert pool.conn_kw["server_hostname"] == "example.com"
+    assert pool.cert_reqs == ai_parser.ssl.CERT_REQUIRED
+    connection = pool.ConnectionCls(host=pool.host, port=pool.port, **pool.conn_kw)
+    assert connection.host == "example.com"
+    assert connection.server_hostname == "example.com"
+
+
+def test_fetch_page_does_not_reresolve_after_dns_rebinding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Повторный DNS-ответ с приватным IP не влияет: домен разрешён лишь однажды."""
+    import requests
+
+    answers: list[str] = []
+    connected: list[tuple[str, int]] = []
+
+    def _resolve(host: str, port: int, *args: Any, **kwargs: Any) -> list[Any]:
+        answer = "93.184.216.34" if not answers else "127.0.0.1"
+        answers.append(answer)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (answer, port))]
+
+    def _connect(address: tuple[str, int], *args: Any, **kwargs: Any) -> object:
+        connected.append(address)
+        return object()
+
+    def _get(session: Any, url: str, **kwargs: Any) -> _Response:
+        pool = session.get_adapter(url).get_connection(url)
+        connection = pool.ConnectionCls(host=pool.host, port=pool.port, **pool.conn_kw)
+        connection._new_conn()
+        return _Response(text="<title>Public</title>")
+
+    monkeypatch.setattr(ai_parser.socket, "getaddrinfo", _resolve)
+    monkeypatch.setattr(ai_parser, "create_connection", _connect)
+    monkeypatch.setattr(requests.Session, "get", _get)
+
+    assert ai_parser.fetch_page("https://example.com/") == ("Public", "")
+    assert answers == ["93.184.216.34"]
+    assert connected == [("93.184.216.34", 443)]
+
+
+def test_fetch_page_rejects_mixed_public_and_private_dns_answers(
+    monkeypatch: pytest.MonkeyPatch, blocked_requests: list[Any]
+) -> None:
+    """Любой небезопасный адрес среди DNS-ответов блокирует весь hostname."""
+
+    def _mixed_answers(host: str, port: int, *args: Any, **kwargs: Any) -> list[Any]:
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", port)),
+        ]
+
+    monkeypatch.setattr(ai_parser.socket, "getaddrinfo", _mixed_answers)
+
+    assert ai_parser.fetch_page("https://example.com/") == ("", "")
+    assert blocked_requests == []
 
 
 def test_parse_stops_on_exhausted_cascade_budget(
