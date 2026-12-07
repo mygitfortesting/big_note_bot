@@ -599,11 +599,9 @@ def note_wizard_status(note_id: str) -> InlineKeyboardMarkup:
     empty = _button(buttons.STATUS_EMPTY_BUTTON, Cb.wizard_status_empty(note_id))
     return _markup(
         [
-            statuses[:2] + [empty],
-            statuses[2:],
+            statuses + [empty],
             [wizard_next_button(note_id), wizard_done_button(note_id)],
-            [wizard_another_button(note_id)],
-            [to_main_row()],
+            [wizard_another_button(note_id), to_main_row()],
         ]
     )
 
