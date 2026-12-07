@@ -365,8 +365,8 @@ def test_card_with_status_offers_clear_button() -> None:
     ],
 )
 def test_card_status_row_single_row_with_heart(status: str, checked_slug: str) -> None:
-    """Ряд статусов в один ряд; выбранный статус отмечен 💚."""
-    assert buttons.STATUS_SELECTED_ICON == "💚"
+    """Ряд статусов в один ряд; выбранный статус отмечен ✓."""
+    assert buttons.STATUS_SELECTED_ICON == "✓"
     markup = keyboards.note_card("id1", "Blog", status=status)
     label_buttons = [
         button

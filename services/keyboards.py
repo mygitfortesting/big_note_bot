@@ -488,7 +488,7 @@ def note_card(
     """Карточка заметки с действиями и доступной навигацией по источнику.
 
     Ряд статусов и «Clear status» показываются только при заполненном
-    ``status``: выбранный статус отмечен «💚», а сброс очищает ячейку.
+    ``status``: выбранный статус отмечен «✓», а сброс очищает ячейку.
     """
     back_button = note_source_back_button(note_id) if source else cancel_row()
     rows: list[list[InlineKeyboardButton]] = [
