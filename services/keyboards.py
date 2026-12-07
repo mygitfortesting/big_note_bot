@@ -492,8 +492,11 @@ def note_card(
     """
     back_button = note_source_back_button(note_id) if source else cancel_row()
     rows: list[list[InlineKeyboardButton]] = [
-        [note_edit_menu_button(note_id), note_delete_ask_button(note_id)],
-        [note_photo_button(note_id)],
+        [
+            note_edit_menu_button(note_id),
+            note_photo_button(note_id),
+            note_delete_ask_button(note_id),
+        ],
     ]
     if status:
         rows.extend(

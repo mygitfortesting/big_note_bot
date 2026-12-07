@@ -138,8 +138,8 @@ def test_note_card_buttons() -> None:
     # Статус пустой: ни ряда статусов, ни «Clear status» в карточке нет.
     assert texts == [
         buttons.EDIT_FIELD,
-        buttons.DELETE_NOTE,
         buttons.PHOTO,
+        buttons.DELETE_NOTE,
         buttons.BACK,
         buttons.TO_MAIN,
     ]
