@@ -184,6 +184,8 @@ def test_source_actions_show_all_notes(use_repo: UseRepo) -> None:
     texts = [button.text for button in keyboard]
     datas = [button.callback_data for button in keyboard]
     assert texts == [buttons.BACK, buttons.TO_MAIN]
+    # Кнопок-номеров заметок нет: заметка открывается номером из чата.
+    assert not [data for data in datas if data.startswith(f"{Cb.NOTE_VIEW}:")]
     assert all(
         data in datas
         for data in (
@@ -503,6 +505,9 @@ def test_show_all_notes_pages(use_repo: UseRepo) -> None:
         buttons.BACK,
         buttons.TO_MAIN,
     ]
+    # Кнопок-номеров заметок на экране нет: остаются только навигация.
+    assert Cb.note_view("n1", "Blog") not in datas
+    assert Cb.note_view("n48", "Blog") not in datas
     assert buttons.SOURCE_NOTES_NUMBER_HINT in last_part["text"]
     assert state.data["source_note_ids"] == [f"n{number}" for number in range(1, 49)]
 
@@ -517,6 +522,8 @@ def test_show_all_notes_pages(use_repo: UseRepo) -> None:
     assert texts == ["◀️ 1–40", buttons.BACK, buttons.TO_MAIN]
     assert Cb.src_manage(0) in datas and Cb.TO_MAIN in datas
     assert buttons.SOURCE_NOTES_NUMBER_HINT in second["text"]
+    assert not [data for data in datas if data.startswith(f"{Cb.NOTE_VIEW}:")]
+    assert state.data["source_note_ids"] == [f"n{number}" for number in range(1, 49)]
 
     back_callback = callback(datas[1])
     asyncio.run(sources_handler.cb_source_manage(back_callback, state))

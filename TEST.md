@@ -144,7 +144,7 @@ pytest tests -m "not integration" -q
 | `test_search_by_title_lists_several_matches` | Несколько совпадений — нумерованный список с источником. |
 | `test_search_by_title_nothing_found` | Ничего не найдено — сообщение с экранированным запросом. |
 | `test_search_ignores_commands` | Слэш-команды не перехватываются поиском. |
-| `test_source_note_number_opens_across_pages` | Номер заметки из списка «Show all notes» открывает соответствующую заметку на любой странице. |
+| `test_source_note_number_opens_across_pages` | Номер заметки из списка «Show all notes» (сохранённый в `source_note_ids`) открывает соответствующую заметку на любой странице, включая переключение страниц в режиме `a`. |
 | `test_source_note_number_falls_back_to_title_search` | Если списка номеров нет или номер вне диапазона, ввод остаётся поиском по TITLE. |
 
 ### Навигация и текст
@@ -199,7 +199,7 @@ pytest tests -m "not integration" -q
 | `test_sources_menu_numbers_and_opens_actions` | «🗂 Sources» нумерует источники и открывает единый экран источника (заметки номерами + действия). |
 | `test_source_actions_legacy_show_notes` | Старый callback «📂 Show notes» ведёт к списку заметок. |
 | `test_empty_source_manage_screen` | Экран источника без заметок: заголовок и действия с подписями. |
-| `test_source_actions_show_all_notes` | «📖 Show all notes» выводит полные карточки источника. |
+| `test_source_actions_show_all_notes` | «📖 Show all notes» выводит полные карточки источника и подсказку `SOURCE_NOTES_NUMBER_HINT`; на клавиатуре только `⬅️ Back` и `🏠 Main menu` (кнопок-номеров нет). |
 | `test_notes_list_is_numbered_with_code_names` | Legacy `src_notes:<source>` открывает тот же единый экран: кнопки-номера и полный набор действий (`Show all notes`, `Add note`, `Edit source`, `Delete source`). |
 | `test_source_with_colon_opens_notes_from_buttons` | Источник `Resepies: Breakfast`: номер из «🗂 Sources» открывает его заметки, кнопка-номер ведёт в карточку с именем источника в callback_data, а `Cb.note_back(note_id)` возвращает в тот же источник без обрезки имени. |
 | `test_notes_list_edit_source_button_starts_rename` | «✏️ Edit source» с единого экрана запускает переименование. |
@@ -211,7 +211,7 @@ pytest tests -m "not integration" -q
 | --- | --- |
 | `test_source_screen_pages_48_notes` | 48 заметок: первая страница `1..40`, кнопка «41–48 ▶️», переход перерисовывает сообщение (`edit_text`, без новых), вторая страница `41..48` с «◀️ 1–40» и обратно. |
 | `test_single_page_has_no_paging_row` | Ровно 40 заметок — одна страница, ряда переключения нет. |
-| `test_show_all_notes_pages` | «📖 Show all notes» тоже постранично: вторая страница показывает карточки 41..48, возврат к экрану источника и меню на месте. |
+| `test_show_all_notes_pages` | «📖 Show all notes» постранично: на обеих страницах только пагинация и возвраты (без кнопок-номеров, `Cb.note_view` отсутствует), подсказка о вводе номера в тексте, `source_note_ids` хранит все 48 ID, вторая страница — карточки 41..48. |
 
 
 ### Восстановление списка источников и индексы

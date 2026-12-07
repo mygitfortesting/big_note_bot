@@ -264,6 +264,10 @@ async def show_source_screen(
         return
     page_notes, start, page = keyboards.page_slice(notes, page)
     note_ids = [note.note_id for note in notes]
+    if state is not None:
+        # Тот же список номеров, что и на «📖 Show all notes»: номер в чате
+        # открывает заметку и после возврата на экран источника.
+        await state.update_data(source_note_ids=note_ids)
     await render_or_send(
         event,
         _source_screen_text(source, page_notes, headers, start),
