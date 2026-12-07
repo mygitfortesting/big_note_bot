@@ -29,6 +29,7 @@ from handlers.notes_common import (
     note_title,
     open_main_menu,
     repo_of,
+    status_from_slug,
     write_note_cell,
     write_user_id,
 )
@@ -48,9 +49,12 @@ from services import buttons, keyboards
 from services.callback import Cb
 from services.sheets import (
     SOURCE_HEADER,
+    STATUS_HEADER,
+    STATUS_VALUES,
     NoteRepository,
     screen_column_index,
     source_column_index,
+    status_column_index,
 )
 from services.telegram_io import (
     ack_callback,
@@ -131,7 +135,10 @@ async def show_note(event: types.Message | types.CallbackQuery, note_id: str) ->
             if current_index + 1 < len(source_notes):
                 next_note_id = source_notes[current_index + 1].note_id
     text = ctx.card_text()
-    markup = keyboards.note_card(ctx.note_id, ctx.source, prev_note_id, next_note_id)
+    # Заполненный статус добавляет в клавиатуру кнопку «Clear status».
+    markup = keyboards.note_card(
+        ctx.note_id, ctx.source, prev_note_id, next_note_id, status=ctx.status
+    )
     # Утиная типизация: у кнопки есть message, у обычного сообщения — нет.
     # ``answer_photo`` проверяем через getattr (вызываемость, а не isinstance),
     # чтобы работали и двойники в тестах, и mypy видел конкретный метод.
@@ -440,6 +447,54 @@ async def cb_note_delete_ask(callback: types.CallbackQuery) -> None:
         with_min_width(prompt),
         keyboards.note_delete_confirm(ctx.note_id, ctx.source),
     )
+
+
+# --- Статус заметки ---
+
+
+async def _set_note_status(
+    callback: types.CallbackQuery, note_id: str, status: str
+) -> None:
+    """Пишет ``status`` в STATUS под ``user_lock`` и перерисовывает карточку."""
+    repo = repo_of(callback)
+    if repo is None:
+        return
+    user_id = write_user_id(callback, repo)
+    try:
+        async with user_lock(user_id):
+            headers = await asyncio.to_thread(repo.headers)
+            col_index = status_column_index(headers)
+            if col_index is None:
+                raise ValueError(f"Table header has no column '{STATUS_HEADER}'.")
+            await asyncio.to_thread(write_note_cell, repo, note_id, col_index, status)
+    except Exception as e:
+        await send_error_message(callback, e)
+        return
+    await show_note(callback, note_id)
+
+
+@card_router.callback_query(F.data.startswith(f"{Cb.NOTE_STATUS}:"))
+async def cb_note_status(callback: types.CallbackQuery) -> None:
+    """Кнопка статуса в карточке: Plan / In progress / Done / Fail."""
+    await ack_callback(callback)
+    parsed = Cb.parse_note_status(callback.data or "")
+    if parsed is None:
+        return
+    note_id, raw = parsed
+    status = status_from_slug(raw)
+    if status not in STATUS_VALUES:
+        return
+    await _set_note_status(callback, note_id, status)
+
+
+@card_router.callback_query(F.data.startswith(f"{Cb.NOTE_STATUS_CLEAR}:"))
+async def cb_note_status_clear(callback: types.CallbackQuery) -> None:
+    """«Clear status»: очищает колонку STATUS и перерисовывает карточку."""
+    await ack_callback(callback)
+    ref = Cb.parse_note(callback.data or "", Cb.NOTE_STATUS_CLEAR)
+    if ref is None:
+        return
+    await _set_note_status(callback, ref.note_id, "")
 
 
 @card_router.callback_query(F.data.startswith(f"{Cb.NOTE_DEL}:"))

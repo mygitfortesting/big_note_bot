@@ -628,7 +628,7 @@ def test_system_prompt_contains_columns_schema(ai_client: UseAi) -> None:
 def test_field_headers_follow_current_table_columns() -> None:
     """field_headers: только заполняемые колонки, скриншот — по позиции."""
     headers = ["ID", "SOURCE", "TITLE", "SUMMARY", "URL", "SHOT", "SALARY"]
-    headers.append("COMMENT")
+    headers.extend(["STATUS", "COMMENT"])
 
     assert ai_parser.field_headers(headers, screen_position=6) == [
         "SUMMARY",
@@ -958,6 +958,7 @@ def test_ai_note_draft_from_text_then_save(
     assert all(
         part in draft["text"] for part in ("AI title", "AI text", "<b>PRICE:</b> 10$")
     )
+
     assert [button.text for button in flat(draft["reply_markup"])] == [
         buttons.AI_SAVE,
         buttons.AI_CHANGE_SOURCE,

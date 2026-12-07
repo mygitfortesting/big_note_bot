@@ -10,6 +10,7 @@ from services.sheets import (
     ID_HEADER,
     SCREEN_HEADER,
     SOURCE_HEADER,
+    STATUS_HEADER,
     TITLE_HEADER,
     screen_slot_index,
 )
@@ -79,6 +80,9 @@ def test_screen_can_be_renamed_but_not_deleted() -> None:
 
     service.rename(screen_col, "SCREENSHOT")
     assert sheet.rows[0][screen_col - 1] == "SCREENSHOT"
+    # После переименования SCREEN ищется перед STATUS/COMMENT, а не по
+    # последней позиции перед COMMENT (там теперь STATUS).
+    assert screen_slot_index(sheet.rows[0]) == screen_col
     assert screen_col in service.protected_columns()
 
     with pytest.raises(ValueError):
@@ -88,7 +92,7 @@ def test_screen_can_be_renamed_but_not_deleted() -> None:
 
 
 def test_user_column_is_inserted_before_comment() -> None:
-    """Новая колонка вставляется перед COMMENT, а не в конец."""
+    """Новая колонка вставляется перед STATUS (и COMMENT), а не в конец."""
     service, sheet = columns_for([])
 
     service.add("PRICE")
@@ -101,6 +105,7 @@ def test_user_column_is_inserted_before_comment() -> None:
         "URL",
         "SCREEN",
         "PRICE",
+        "STATUS",
         "COMMENT",
     ]
 
@@ -190,6 +195,20 @@ def test_reorder_middle_keeps_leading_and_comment() -> None:
             id="before-comment-with-extra",
         ),
         pytest.param(
+            [
+                "ID",
+                "SOURCE",
+                "TITLE",
+                "DESC",
+                "URL",
+                "SCREEN",
+                "STATUS",
+                "COMMENT",
+            ],
+            6,
+            id="before-status-column",
+        ),
+        pytest.param(
             ["ID", "SOURCE", "TITLE", "DESC", "URL", "SCREENSHOT"],
             6,
             id="fallback-base-position",
@@ -206,3 +225,66 @@ def test_protected_columns_accepts_cached_headers() -> None:
     service, _ = columns_for([])
     headers = service.headers()
     assert service.protected_columns(headers) == service.protected_columns()
+
+
+# --- Колонка STATUS: место перед COMMENT и защита ---
+
+
+def test_status_column_sits_before_comment() -> None:
+    """STATUS — последняя колонка перед COMMENT в базовой шапке."""
+    service, sheet = columns_for([])
+
+    headers = sheet.rows[0]
+    assert headers[:3] == [ID_HEADER, SOURCE_HEADER, TITLE_HEADER]
+    assert headers[-2:] == [STATUS_HEADER, COMMENT_HEADER]
+
+
+def test_status_column_cannot_be_deleted_or_renamed() -> None:
+    """STATUS — служебная колонка: ни удалить, ни переименовать нельзя."""
+    service, sheet = columns_for([])
+    status_col = NOTES_HEADERS.index(STATUS_HEADER) + 1
+
+    assert status_col in service.protected_columns()
+    with pytest.raises(ValueError):
+        service.delete(status_col)
+    with pytest.raises(ValueError):
+        service.rename(status_col, "STATE")
+    assert sheet.rows[0][status_col - 1] == STATUS_HEADER
+
+
+def test_new_column_goes_before_status() -> None:
+    """Новая колонка вставляется перед STATUS, который остаётся перед COMMENT."""
+    service, sheet = columns_for([])
+
+    service.add("PRICE")
+
+    assert sheet.rows[0][-3:] == ["PRICE", STATUS_HEADER, COMMENT_HEADER]
+
+
+def test_reorder_keeps_status_before_comment() -> None:
+    """Полная перестановка с STATUS не на своём месте отклоняется."""
+    service, _ = columns_for([])
+    width = len(NOTES_HEADERS)
+
+    order = list(range(1, width + 1))
+    status_col = NOTES_HEADERS.index(STATUS_HEADER) + 1
+    order.remove(status_col)
+    order.insert(3, status_col)  # STATUS сразу после TITLE — запрещено
+    with pytest.raises(ValueError):
+        service.reorder(order)
+
+    allowed = list(range(1, width + 1))
+    allowed[3], allowed[4] = allowed[4], allowed[3]  # меняются только URL/DESCRIPTION
+    header = service.reorder(allowed)
+    assert header[-2:] == [STATUS_HEADER, COMMENT_HEADER]
+
+
+def test_reorder_middle_keeps_status_outside_middle() -> None:
+    """STATUS не входит в средние (переставляемые) колонки."""
+    service, _ = columns_for([])
+
+    middle = service.middle_indexes(NOTES_HEADERS)
+
+    status_col = NOTES_HEADERS.index(STATUS_HEADER) + 1
+    assert status_col not in middle
+    assert middle == [4, 5, 6]  # DESCRIPTION, URL, SCREEN

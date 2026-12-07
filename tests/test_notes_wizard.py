@@ -16,6 +16,7 @@ from services.sheets import (
     ID_HEADER,
     SCREEN_HEADER,
     SOURCE_HEADER,
+    STATUS_HEADER,
     TITLE_HEADER,
 )
 from tests.conftest import UseRepo, callback, flat, message
@@ -212,7 +213,8 @@ def test_wizard_starts_after_title(use_repo: UseRepo) -> None:
     assert state.data["step"] == 0
     columns = state.data["columns"]
     column_names = [name for _, name in columns]
-    assert column_names == ["DESCRIPTION", "URL", "SCREEN", "COMMENT"]
+    # STATUS — служебная колонка статусов перед COMMENT, мастер её спрашивает.
+    assert column_names == ["DESCRIPTION", "URL", "SCREEN", "STATUS", "COMMENT"]
     prompt = started.sent[-1]["text"]
     assert "<b>DESCRIPTION</b>" in prompt
     # В заголовке мастера — TITLE заметки, а не технический note_id.
@@ -267,8 +269,8 @@ def test_wizard_full_walkthrough(use_repo: UseRepo) -> None:
     assert "<b>URL</b>" in value_message.sent[-1]["text"]
     assert state.data["step"] == 1
 
-    # URL и SCREEN пропускаем кнопкой Next.
-    for expected in ("SCREEN", "COMMENT"):
+    # URL, SCREEN и STATUS пропускаем кнопкой Next.
+    for expected in ("SCREEN", "STATUS", "COMMENT"):
         next_callback = callback(Cb.wizard_next(note_id))
         asyncio.run(wizard_handler.cb_wizard_next(next_callback, state))
         assert expected in next_callback.message.sent[-1]["text"]
@@ -327,11 +329,11 @@ def test_wizard_buttons_work_after_fsm_reset(use_repo: UseRepo) -> None:
 
 
 def test_wizard_photo_uses_next_then_saves_file_id(use_repo: UseRepo) -> None:
-    """На шаге SCREEN фото пишет file_id в SCREEN и ведёт к COMMENT."""
+    """На шаге SCREEN фото пишет file_id в SCREEN и ведёт к STATUS."""
     sheet, state, _ = _start_wizard(use_repo)
 
-    # DESCRIPTION → URL → SCREEN: проматываем две колонки кнопкой «Next».
     note_id = state.data["note_id"]
+    # DESCRIPTION → URL → SCREEN: проматываем две колонки кнопкой «Next».
     for _ in range(2):
         next_callback = callback(Cb.wizard_next(note_id))
         asyncio.run(wizard_handler.cb_wizard_next(next_callback, state))
@@ -343,5 +345,7 @@ def test_wizard_photo_uses_next_then_saves_file_id(use_repo: UseRepo) -> None:
 
     screen_row = next(row for row in rows_by_header(sheet) if row[ID_HEADER] == note_id)
     assert screen_row[SCREEN_HEADER] == "wizard_file_id"
+    # После SCREEN идёт STATUS (индекс 3), затем COMMENT (индекс 4).
     assert state.state == NoteStates.wizard_step and state.data["step"] == 3
-    assert "<b>COMMENT</b>" in photo_message.sent[-1]["text"]
+    assert state.data["columns"][state.data["step"]][1] == STATUS_HEADER
+    assert "<b>STATUS</b>" in photo_message.sent[-1]["text"]

@@ -108,16 +108,21 @@ pytest tests -m "not integration" -q
 | --- | --- |
 | `test_protected_columns_cannot_be_deleted` | ID, SOURCE, TITLE и SCREEN удалить нельзя. |
 | `test_comment_column_is_protected` | COMMENT — последняя защищённая колонка. |
+| `test_status_column_sits_before_comment` | STATUS — последняя колонка перед COMMENT (ID, SOURCE, TITLE — в начале). |
+| `test_status_column_cannot_be_deleted_or_renamed` | STATUS служебная: удалить и переименовать нельзя (`protected_columns`). |
+| `test_new_column_goes_before_status` | Новая колонка вставляется перед STATUS, а STATUS — перед COMMENT. |
+| `test_reorder_keeps_status_before_comment` | Полный порядок с STATUS не перед COMMENT — `ValueError`; допустимая перестановка оставляет STATUS перед COMMENT. |
+| `test_reorder_middle_keeps_status_outside_middle` | STATUS не входит в переставляемые (средние) колонки. |
 | `test_comment_stays_last_after_reorder` | COMMENT остаётся последней после перестановки. |
 | `test_leading_columns_cannot_be_renamed` | Служебные первые колонки нельзя переименовать. |
-| `test_screen_can_be_renamed_but_not_deleted` | SCREEN переименовывается, но не удаляется (защита по позиции). |
+| `test_screen_can_be_renamed_but_not_deleted` | SCREEN переименовывается, но не удаляется: после переименования слот находится перед STATUS/COMMENT (`screen_slot_index`), а не по последней позиции перед COMMENT. |
 | `test_user_column_is_inserted_before_comment` | Новая колонка вставляется перед COMMENT. |
 | `test_user_column_can_be_renamed_and_deleted` | Пользовательскую колонку можно переименовать и удалить. |
 | `test_reorder_rejects_moving_leading_columns` | Полный порядок не двигает ID, SOURCE, TITLE. |
 | `test_reorder_keeps_data` | Перестановка колонок переносит данные вместе с шапкой. |
 | `test_reorder_middle_rejects_bad_permutation` | Повторы и чужие номера отклоняются. |
 | `test_reorder_middle_keeps_leading_and_comment` | Средние колонки меняются местами, служебные остаются на местах. |
-| `test_screen_slot_index_resolution` | `screen_slot_index`: имя `SCREEN` ➔ позиция перед `COMMENT` ➔ базовая позиция. |
+| `test_screen_slot_index_resolution` | `screen_slot_index`: имя `SCREEN` ➔ позиция перед `COMMENT` (в т.ч. перед `STATUS`, и с пользовательской колонкой после неё) ➔ базовая позиция. |
 | `test_protected_columns_accepts_cached_headers` | `protected_columns` может принимать уже прочитанные `headers`. |
 
 ---
@@ -130,9 +135,15 @@ pytest tests -m "not integration" -q
 | --- | --- |
 | `test_card_lines_formatting` | Карточка: только заполненные поля, без прочерков, с экранированием HTML и пользовательскими колонками. |
 | `test_card_fields_separated_by_blank_line` | Поля карточки разделены пустой строкой. |
+| `test_note_status_normalization` | `parametrize`: `Plan`/`In progress`/`Done`/`Fail` без учёта регистра и пробелов ➔ значок 🗓/⏳/✅/❌; `""`, `-`, `—`, `Empty` и неизвестный текст статусом не считаются. |
+| `test_card_shows_filled_status_on_top` | Заполненный статус — первым блоком карточки (`значок <b>Status</b>`), затем TITLE; отдельной строки `STATUS:` нет. |
+| `test_card_hides_empty_status` | Пустой/сброшенный статус (`""`, `-`, `—`, `Empty`, пробелы) не выводится ни значком, ни строкой. |
+| `test_card_with_status_offers_clear_button` | Заполненный статус добавляет «Clear status» (`Cb.note_status_clear`). |
+| `test_card_status_button_writes_status` | `parametrize`: кнопки `plan`/`in_progress`/`done`/`fail` пишут канонический статус в `STATUS` под `user_lock` и перерисовывают карточку (`Clear status` появляется). |
+| `test_clear_status_empties_cell` | «Clear status» очищает `STATUS`, статус исчезает из карточки, кнопка сброса пропадает. |
 | `test_note_context_editable_columns_exclude_id_and_screen` | Текстовая правка недоступна для ID и SCREEN. |
 | `test_note_context_reads_screen_file_id` | file_id скриншота читается из SCREEN. |
-| `test_note_card_buttons` | Основные действия карточки; «✏️ Edit field» открывает меню колонок, «⬅️ Back» ведёт по `Cb.note_back(note_id)` (без источника — Cancel). |
+| `test_note_card_buttons` | Основные действия карточки и кнопки статусов (Plan/In progress/Done/Fail); «✏️ Edit field» открывает меню колонок, «⬅️ Back» ведёт по `Cb.note_back(note_id)` (без источника — Cancel), без статуса «Clear status» нет. |
 | `test_note_card_neighbor_buttons_only_show_available_directions` | Навигация по соседним заметкам показывается только в доступных направлениях; на краях списка нет перехода по кругу, для единственной заметки кнопок нет. |
 | `test_note_neighbor_navigation_uses_sorted_source_with_colon` | Предыдущая/следующая заметки выбираются по TITLE из актуального списка источника; имя источника с `:` не помещается в `callback_data`. |
 | `test_note_card_has_no_neighbor_navigation_without_siblings` | Для единственной заметки и заметки без SOURCE кнопки перехода не отображаются. |
@@ -191,12 +202,12 @@ pytest tests -m "not integration" -q
 
 | Тест | Проверяемое правило |
 | --- | --- |
-| `test_wizard_starts_after_title` | Мастер спрашивает DESCRIPTION (первая пользовательская колонка, не ID/SOURCE/TITLE), показывает TITLE и кнопки шага. |
-| `test_wizard_full_walkthrough` | Текст → Next → фото SCREEN → последнее поле → открывается карточка. |
+| `test_wizard_starts_after_title` | Мастер спрашивает DESCRIPTION (первая пользовательская колонка, не ID/SOURCE/TITLE), показывает TITLE и кнопки шага; порядок шагов — DESCRIPTION, URL, SCREEN, STATUS, COMMENT. |
+| `test_wizard_full_walkthrough` | Текст → Next (SCREEN, STATUS) → последнее поле COMMENT → открывается карточка. |
 | `test_wizard_done_opens_card` | «✅ Done» открывает карточку заметки. |
 | `test_wizard_another_note_same_source` | «➕ Add another note» снова просит TITLE того же источника. |
 | `test_wizard_buttons_work_after_fsm_reset` | Кнопки мастера работают с пустым FSM (рестарт сервера). |
-| `test_wizard_photo_uses_next_then_saves_file_id` | «⏭ Next» доводит до SCREEN, фото пишет file_id в SCREEN. |
+| `test_wizard_photo_uses_next_then_saves_file_id` | «⏭ Next» доводит до SCREEN, фото пишет file_id в SCREEN и переводит на шаг STATUS (индекс 3), затем COMMENT. |
 
 ---
 
@@ -224,7 +235,13 @@ pytest tests -m "not integration" -q
 | `test_source_screen_shows_all_note_counts` | Любой источник (1, 40, 41 заметка; имя с `:`) отображается целиком, подсказка в тексте, кнопок-номеров нет. |
 | `test_show_all_notes_has_all_48_without_numbers` | «📖 Show all notes» выводит карточки `1..48` сразу (только `⬅️ Back` и `🏠 Main menu`), подсказка в конце, номер «48» из чата открывает карточку. |
 | `test_source_page_callback_redraws_whole_list` | Callback `src_page` от старых сообщений перерисовывает актуальный экран целиком (48 заметок); новые callback-страницы не создаются. |
-
+| `test_source_screen_shows_status_icons` | Значок статуса 🗓/⏳/✅/❌ стоит перед названием заметки; у заметок без статуса и с `Empty` значка нет; нумерация сквозная, `source_note_ids` полный. |
+| `test_source_screen_status_filter_buttons` | На экране источника ряд фильтра `All`, `🗓 Plan`, `⏳ In progress`, `✅ Done`, `❌ Fail` (`Cb.src_status_filter`) над действиями источника. |
+| `test_source_screen_without_statuses_has_no_filter` | У источника без статусов кнопок фильтра нет. |
+| `test_source_status_filter_redraws_screen` | `parametrize` по статусам (`in_progress` и др.): slug из callback переводится в канонический статус, экран перерисовывается (`Status: ...`), остаётся только совпавшая заметка с номером `1` и значком, в `source_note_ids` — один ID, фильтр и подсказка на месте. |
+| `test_source_status_filter_all_restores_every_note` | `All` сбрасывает фильтр: снова все заметки, строка `Status:` исчезает, полный `source_note_ids`. |
+| `test_show_all_notes_has_status_icons` | «📖 Show all notes»: значки после номеров (`<b>1.</b> 🗓`), у заметок без статуса значка нет, на клавиатуре только `⬅️ Back` и `🏠 Main menu`, `source_note_ids` полный. |
+| `test_main_menu_button_is_primary_blue` | Кнопка `🏠 Main menu` во всех клавиатурах имеет `style="primary"` (синяя). |
 
 ### Восстановление списка источников и индексы
 
@@ -285,7 +302,7 @@ async-клиент не годится. Сценарии собираются х
 | `test_parse_accepts_legacy_reply_shapes` | Старые ответы модели (`extra_fields` и плоские ключи) по-прежнему разбираются. |
 | `test_parse_sends_photo_as_image_url` | Фото передаётся как `image_url` (`data:image/jpeg;base64,...`). |
 | `test_system_prompt_contains_columns_schema` | Схема `fields` в промпте строится из колонок листа, плюс правила `AI_PROMT`, источники и инструкция писать на русском (бренды/ссылки/цифры не переводятся). |
-| `test_field_headers_follow_current_table_columns` | `field_headers`: только заполняемые колонки, скриншот исключается по позиции. |
+| `test_field_headers_follow_current_table_columns` | `field_headers`: только заполняемые колонки, скриншот исключается по позиции, служебная `STATUS` — тоже. |
 | `test_draft_fields_skip_service_columns` | `draft_fields`: все заполненные поля черновика + SCREEN, без служебных колонок. |
 
 ### SSRF-защита ссылок (`fetch_page`)

@@ -12,11 +12,15 @@ import html
 import re
 from collections.abc import Sequence
 
+from services import buttons
+from services.sheets import normalize_status, status_column_index, status_icon
+
 #: Лимит текста одного сообщения Telegram.
 MESSAGE_LIMIT = 4096
 #: Служебные колонки, которые НЕ выводятся в карточке заметки.
 _HIDDEN_CARD_HEADERS = {"ID", "SCREEN"}
-_EMPTY_VALUES = {"", "—", "-"}
+#: Значения, которыми ячейка считается пустой (``Empty`` — тот же сброс).
+_EMPTY_VALUES = {"", "—", "-", "empty"}
 
 CARD_BLOCK_SEPARATOR = "\n\n"
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -79,21 +83,55 @@ def split_messages(text: str, limit: int = MESSAGE_LIMIT) -> list[str]:
     return parts
 
 
-def _numbered_lines(items: Sequence[str], start: int = 1) -> list[str]:
+def _numbered_lines(
+    items: Sequence[str], start: int = 1, icons: Sequence[str] = ()
+) -> list[str]:
     """Строки нумерованного списка ``1. <code>...</code>`` без сетевых вызовов.
 
     Общий формат для экрана источника, «📖 Show all notes», «📋 Columns»
     и списка порядка колонок: имя заметки/колонки копируется тапом.
+    ``icons`` — значки статуса по позициям: они добавляются перед ``<code>``
+    (пустой значок строку не меняет).
     """
-    return [
-        f"{position}. <code>{escape_html(name)}</code>"
-        for position, name in enumerate(items, start=start)
-    ]
+    lines = []
+    for offset, name in enumerate(items):
+        position = start + offset
+        icon = icons[offset] if offset < len(icons) else ""
+        prefix = f"{position}. {icon} " if icon else f"{position}. "
+        lines.append(f"{prefix}<code>{escape_html(name)}</code>")
+    return lines
 
 
 def _is_filled(value: str | None) -> bool:
     """Заполнена ли ячейка (не пустая строка, не прочерк, не пробелы)."""
     return (value or "").strip() not in _EMPTY_VALUES
+
+
+def note_status_value(headers: Sequence[str], values: Sequence[str]) -> str:
+    """Канонический статус заметки или пустая строка."""
+    index = status_column_index(headers)
+    if index is None or index > len(values):
+        return ""
+    return normalize_status(values[index - 1])
+
+
+def note_status_icon(headers: Sequence[str], values: Sequence[str]) -> str:
+    """Значок статуса заметки или пустая строка."""
+    return status_icon(note_status_value(headers, values))
+
+
+def matches_status(headers: Sequence[str], values: Sequence[str], wanted: str) -> bool:
+    """Нужно ли показывать заметку при фильтре ``wanted``.
+
+    ``wanted`` — канонический статус (``Plan``, ``In progress``, ...) или
+    пустая строка / ``All`` для «без фильтра». Сравнение идёт с
+    нормализованным значением ячейки: регистр и лишние пробелы не важны,
+    а ``Empty``/прочерки в выбранный статус не попадают.
+    """
+    wanted_status = normalize_status(wanted)
+    if not wanted_status:
+        return True
+    return note_status_value(headers, values) == wanted_status
 
 
 #: «Пустая» строка фиксированной ширины: символы Брайля Telegram считает
@@ -145,8 +183,16 @@ def note_card_lines(
     он держит ширину пузыря (в длинном списке заметок он не нужен).
     """
     lines: list[str] = []
+    status_index = status_column_index(headers)
+    status_value = note_status_value(headers, values)
+    if status_value:
+        lines.append(
+            buttons.STATUS_CARD_LABEL.format(
+                icon=status_icon(status_value), status=escape_html(status_value)
+            )
+        )
     for index, header in enumerate(headers):
-        if header.strip().upper() in _HIDDEN_CARD_HEADERS:
+        if header.strip().upper() in _HIDDEN_CARD_HEADERS | {"STATUS"}:
             continue
         value = values[index] if index < len(values) else ""
         if not _is_filled(value):
@@ -155,7 +201,8 @@ def note_card_lines(
         content = escape_html(value.strip())
         lines.append(f"<b>{label}:</b> {content}")
     if title:
-        lines.insert(0, f"<b>{escape_html(title)}</b>")
+        title_line = f"<b>{escape_html(title)}</b>"
+        lines.insert(1 if status_index is not None and status_value else 0, title_line)
     # Отступ отдельным блоком: не склеивается с последним полем карточки.
     if spacer:
         lines.append(WIDTH_SPACER)
@@ -176,7 +223,11 @@ NOTE_SEPARATOR = "\n━━━━━━━━━━\n"
 
 
 def notes_digest_text(
-    source: str, count: int, cards: Sequence[str], start: int = 1
+    source: str,
+    count: int,
+    cards: Sequence[str],
+    start: int = 1,
+    status_icons: Sequence[str] = (),
 ) -> str:
     """
     Полный текст всех заметок источника.
@@ -189,7 +240,10 @@ def notes_digest_text(
     head = f"📂 <b>{escape_html(source)}</b> — {count} note(s):"
     if not cards:
         return with_min_width(head)
-    numbered = [
-        f"<b>{index}.</b>\n{card}" for index, card in enumerate(cards, start=start)
-    ]
+    numbered = []
+    for offset, card in enumerate(cards):
+        index = start + offset
+        icon = status_icons[offset] if offset < len(status_icons) else ""
+        status_suffix = f" {icon}" if icon else ""
+        numbered.append(f"<b>{index}.</b>{status_suffix}\n{card}")
     return head + NOTE_SEPARATOR + NOTE_SEPARATOR.join(numbered)

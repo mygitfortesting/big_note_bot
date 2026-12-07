@@ -34,6 +34,25 @@ DELETE_COLUMN_SHORT = "🗑 Delete"
 #: Экран источника: все заметки сразу с полным содержанием.
 SHOW_ALL_NOTES = "📖 Show all notes"
 
+# --- Статусы заметок ---
+STATUS_PLAN = "Plan"
+STATUS_PLAN_ICON = "🗓"
+STATUS_IN_PROGRESS = "In progress"
+STATUS_IN_PROGRESS_ICON = "⏳"
+STATUS_DONE = "Done"
+STATUS_DONE_ICON = "✅"
+STATUS_FAIL = "Fail"
+STATUS_FAIL_ICON = "❌"
+STATUS_PLAN_BUTTON = f"{STATUS_PLAN_ICON} {STATUS_PLAN}"
+STATUS_IN_PROGRESS_BUTTON = f"{STATUS_IN_PROGRESS_ICON} {STATUS_IN_PROGRESS}"
+STATUS_DONE_BUTTON = f"{STATUS_DONE_ICON} {STATUS_DONE}"
+STATUS_FAIL_BUTTON = f"{STATUS_FAIL_ICON} {STATUS_FAIL}"
+CLEAR_STATUS = "Clear status"
+STATUS_FILTER_ALL = "All"
+STATUS_CARD_LABEL = "{icon} <b>{status}</b>"
+#: Отсфильтрованный экран источника: показывает выбранный статус.
+STATUS_FILTER_PROMPT = "🔎 <b>Status:</b> {status}"
+
 # --- Мастер заполнения новой заметки ---
 #: «⏭ Next» — следующая колонка, «✅ Done» — оставить как есть.
 NEXT_FIELD = "⏭ Next Field"
@@ -233,12 +252,15 @@ HELP_TEXT = (
     "0 notes and is filled by its first note.\n\n"
     "<b>🗂 Browsing &amp; Editing</b>\n"
     "<b>🗂 Sources</b> — numbered source list: open notes by number, "
-    "<b>📖 Show all notes</b>, add, rename or delete a source.\n"
+    "<b>📖 Show all notes</b>, filter notes by status, add, rename or delete "
+    "a source.\n"
     "<b>🔎 Search</b> — send a note <b>TITLE</b> as a chat message; "
     "if it does not match, contact columns are searched too.\n"
     "In a note card: <b>✏️ Edit field</b> changes any column "
     "(<code>-</code> clears a cell), <b>🖼 Add/Replace screenshot</b> stores "
     "a photo in <b>SCREEN</b>, <b>🗑 Delete</b> removes the note; "
+    "status buttons set <b>Plan</b> 🗓, <b>In progress</b> ⏳, <b>Done</b> ✅ or "
+    "<b>Fail</b> ❌ in the <b>STATUS</b> column (or clear the status); "
     "<b>◀️ Prev</b> / <b>Next ▶️</b> move between notes in the same source.\n\n"
     "<b>⚙️ Table &amp; Commands</b>\n"
     f"<b>{COLUMNS}</b> — add, rename, reorder or delete custom columns "

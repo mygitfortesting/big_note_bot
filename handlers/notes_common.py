@@ -23,8 +23,10 @@ from services.sheets import (
     ColumnService,
     Note,
     NoteRepository,
+    normalize_status,
     screen_column_index,
     source_column_index,
+    status_column_index,
     title_column_index,
 )
 from services.telegram_io import (
@@ -82,6 +84,14 @@ class NoteContext:
     def title(self) -> str:
         """TITLE заметки (или «ID xxx», если заголовок пустой)."""
         return note_title(self.note, self.headers)
+
+    @property
+    def status(self) -> str:
+        """Канонический статус заметки (пусто, если статуса нет)."""
+        index = status_column_index(self.headers)
+        if index is None:
+            return ""
+        return normalize_status(self.note.value(index))
 
     def editable_columns(self) -> list[tuple[int, str]]:
         """(номер, имя) колонок для текстовой правки — всё, кроме ID и SCREEN."""
@@ -162,6 +172,28 @@ def note_title(note: Note, headers: list[str]) -> str:
     """TITLE заметки для списков и карточки (или «ID xxx», если пусто)."""
     title = note.value(title_column_index(headers)).strip()
     return title or f"ID {note.note_id}"
+
+
+def status_from_slug(raw: str) -> str:
+    """Ключ кнопки ➔ канонический статус.
+
+    ``"in_progress"`` ➔ ``In progress``; неизвестный ключ — пустая строка
+    (такую заметку не покажет ни один фильтр, кроме ``All``).
+    """
+    return normalize_status(raw.replace("_", " "))
+
+
+def note_status_of(note: Note, headers: list[str]) -> str:
+    """Канонический статус заметки по текущей шапке (пусто — статуса нет)."""
+    index = status_column_index(headers)
+    if index is None:
+        return ""
+    return normalize_status(note.value(index))
+
+
+def has_any_status(notes: list[Note], headers: list[str]) -> bool:
+    """Есть ли в списке хоть одна заметка с поддерживаемым статусом."""
+    return any(note_status_of(note, headers) for note in notes)
 
 
 def row_of(repo: NoteRepository, note_id: str) -> int:

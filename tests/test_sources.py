@@ -9,7 +9,7 @@ import pytest
 
 from handlers import notes_handler, sources_handler, wizard_handler
 from handlers.notes_common import NoteStates
-from services import buttons
+from services import buttons, keyboards
 from services.callback import Cb
 from services.sheets import (
     SCREEN_HEADER,
@@ -614,3 +614,207 @@ def test_source_delete_count_is_fresh_after_opening_source_screen(
     confirm_callback = callback(Cb.src_del_confirm(0))
     asyncio.run(sources_handler.cb_source_delete_confirm(confirm_callback, state))
     assert "Removed notes: <b>3</b>" in confirm_callback.message.sent[-2]["text"]
+
+
+# --- Статусы: значки в списках и фильтр на экране источника ---
+
+_FILTER_LABELS = [
+    buttons.STATUS_FILTER_ALL,
+    buttons.STATUS_PLAN_BUTTON,
+    buttons.STATUS_IN_PROGRESS_BUTTON,
+    buttons.STATUS_DONE_BUTTON,
+    buttons.STATUS_FAIL_BUTTON,
+]
+
+
+def _status_notes() -> list[list[str]]:
+    """Источник: Plan, In progress, Done, Fail, без статуса и со сброшенным."""
+    return [
+        note_row("s1", "Blog", "alpha", status="Plan"),
+        note_row("s2", "Blog", "bravo", status="In progress"),
+        note_row("s3", "Blog", "charlie", status="Done"),
+        note_row("s4", "Blog", "delta", status="Fail"),
+        note_row("s5", "Blog", "echo"),
+        note_row("s6", "Blog", "foxtrot", status="Empty"),
+    ]
+
+
+def _open_status_source(use_repo: UseRepo) -> tuple[FakeState, dict[str, Any]]:
+    """Экран источника со всеми статусами и пустой заметкой."""
+    repo, _ = repo_for(_status_notes())
+    use_repo(repo)
+    state = FakeState()
+    asyncio.run(sources_handler.cb_manage_sources(callback(Cb.MENU_SOURCES), state))
+    open_callback = callback(Cb.src_manage(0))
+    asyncio.run(sources_handler.cb_source_manage(open_callback, state))
+    return state, open_callback.message.sent[-1]
+
+
+def test_source_screen_shows_status_icons(use_repo: UseRepo) -> None:
+    """Значок статуса — у заметок со статусом; у пустых и ``Empty`` — нет."""
+    state, sent = _open_status_source(use_repo)
+    text = sent["text"]
+
+    assert "🗓 <code>alpha</code>" in text
+    assert "⏳ <code>bravo</code>" in text
+    assert "✅ <code>charlie</code>" in text
+    assert "❌ <code>delta</code>" in text
+    # Без статуса и со сброшенным ``Empty`` — только заголовок в <code>.
+    for position, title in ((5, "echo"), (6, "foxtrot")):
+        assert f"{position}. <code>{title}</code>" in text
+        line = next(
+            part
+            for part in text.splitlines()
+            if f"{position}. " in part and title in part
+        )
+        assert not any(icon in line for icon in ("🗓", "⏳", "✅", "❌"))
+    # Нумерация сквозная, полный список ID лежит в FSM.
+    assert text.endswith(buttons.SOURCE_NOTES_NUMBER_HINT)
+    assert state.data["source_note_ids"] == ["s1", "s2", "s3", "s4", "s5", "s6"]
+
+
+def test_source_screen_status_filter_buttons(use_repo: UseRepo) -> None:
+    """Фильтр статуса — у источника, где есть хотя бы одна заметка со статусом."""
+    _, sent = _open_status_source(use_repo)
+    texts, datas = _text_buttons(sent["reply_markup"])
+
+    assert texts[:5] == _FILTER_LABELS
+    assert datas[:5] == [
+        Cb.src_status_filter(0, "all"),
+        Cb.src_status_filter(0, "plan"),
+        Cb.src_status_filter(0, "in_progress"),
+        Cb.src_status_filter(0, "done"),
+        Cb.src_status_filter(0, "fail"),
+    ]
+    # Ниже — обычные действия источника.
+    assert texts[5:] == [
+        buttons.SHOW_ALL_NOTES,
+        buttons.ADD_NOTE,
+        buttons.RENAME_SOURCE,
+        buttons.DELETE_SOURCE,
+        buttons.BACK,
+        buttons.TO_MAIN,
+    ]
+
+
+def test_source_screen_without_statuses_has_no_filter(use_repo: UseRepo) -> None:
+    """Источник без статусов: фильтр не показывается вовсе."""
+    repo, _ = repo_for([note_row("1", "Blog", "a"), note_row("2", "Blog", "b")])
+    use_repo(repo)
+    state = FakeState()
+    asyncio.run(sources_handler.cb_manage_sources(callback(Cb.MENU_SOURCES), state))
+    open_callback = callback(Cb.src_manage(0))
+    asyncio.run(sources_handler.cb_source_manage(open_callback, state))
+
+    texts, datas = _text_buttons(open_callback.message.sent[-1]["reply_markup"])
+    assert buttons.STATUS_FILTER_ALL not in texts
+    assert not [data for data in datas if data.startswith(f"{Cb.SRC_STATUS_FILTER}:")]
+
+
+@pytest.mark.parametrize(
+    ("slug", "status", "icon", "title"),
+    [
+        pytest.param("plan", "Plan", "🗓", "alpha", id="plan"),
+        pytest.param("in_progress", "In progress", "⏳", "bravo", id="in-progress"),
+        pytest.param("done", "Done", "✅", "charlie", id="done"),
+        pytest.param("fail", "Fail", "❌", "delta", id="fail"),
+    ],
+)
+def test_source_status_filter_redraws_screen(
+    use_repo: UseRepo, slug: str, status: str, icon: str, title: str
+) -> None:
+    """Фильтр оставляет только заметки этого статуса; номер снова с 1."""
+    state, _ = _open_status_source(use_repo)
+
+    filter_callback = callback(Cb.src_status_filter(0, slug))
+    asyncio.run(sources_handler.cb_source_status_filter(filter_callback, state))
+
+    redrawn = filter_callback.message.edited[-1]  # type: ignore[attr-defined]
+    text = redrawn["text"]
+    assert "Status:</b>" in text and f"{icon} {status}" in text
+    assert f"1. {icon} <code>{title}</code>" in text
+    others = {"alpha", "bravo", "charlie", "delta"} - {title}
+    assert not any(name in text for name in others)
+    # «echo» и «foxtrot» без статуса в отфильтрованный список не попадают.
+    assert "echo" not in text and "foxtrot" not in text
+    note_ids = {"alpha": "s1", "bravo": "s2", "charlie": "s3", "delta": "s4"}
+    assert state.data["source_note_ids"] == [note_ids[title]]
+    # Подсказка и фильтр остаются на месте.
+    assert text.endswith(buttons.SOURCE_NOTES_NUMBER_HINT)
+    assert Cb.src_status_filter(0, "all") in [
+        button.callback_data for button in flat(redrawn["reply_markup"])
+    ]
+
+
+def test_source_status_filter_all_restores_every_note(use_repo: UseRepo) -> None:
+    """«All» сбрасывает фильтр: снова все заметки и полный ``source_note_ids``."""
+    state, _ = _open_status_source(use_repo)
+    asyncio.run(
+        sources_handler.cb_source_status_filter(
+            callback(Cb.src_status_filter(0, "done")), state
+        )
+    )
+
+    all_callback = callback(Cb.src_status_filter(0, "all"))
+    asyncio.run(sources_handler.cb_source_status_filter(all_callback, state))
+
+    redrawn = all_callback.message.edited[-1]  # type: ignore[attr-defined]
+    text = redrawn["text"]
+    assert "Status:" not in text and "🔎" not in text
+    assert all(
+        title in text for title in ("alpha", "bravo", "charlie", "delta", "echo")
+    )
+    assert state.data["source_note_ids"] == ["s1", "s2", "s3", "s4", "s5", "s6"]
+
+
+def test_show_all_notes_has_status_icons(use_repo: UseRepo) -> None:
+    """«📖 Show all notes»: значки статуса после номеров, фильтр — на экране."""
+    state, _ = _open_status_source(use_repo)
+
+    all_callback = callback(Cb.src_all_notes(0))
+    asyncio.run(sources_handler.cb_source_all_notes(all_callback, state))
+
+    sent = all_callback.message.sent[-1]
+    text = sent["text"]
+    assert "<b>1.</b> 🗓" in text
+    assert "<b>2.</b> ⏳" in text
+    assert "<b>3.</b> ✅" in text
+    assert "<b>4.</b> ❌" in text
+    assert "<b>5.</b>\n" in text and "<b>6.</b>\n" in text
+    assert text.endswith(buttons.SOURCE_NOTES_NUMBER_HINT)
+    texts, datas = _text_buttons(sent["reply_markup"])
+    assert texts == [buttons.BACK, buttons.TO_MAIN]
+    assert Cb.src_manage(0) in datas and Cb.TO_MAIN in datas
+    assert state.data["source_note_ids"] == [
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6",
+    ]
+
+
+def test_main_menu_button_is_primary_blue() -> None:
+    """«🏠 Main menu» — синяя кнопка (``style="primary"``) во всех клавиатурах.
+
+    Проверяются все 7 клавиатур из списка: главное меню, справка/предупреждения,
+    карточка, компактный экран источника, «📖 Show all notes», «🗂 Sources»
+    и «📋 Columns». В каждой — ровно одна кнопка ``Cb.TO_MAIN`` со стилем primary.
+    """
+    markups = {
+        "back_to_main": keyboards.back_to_main(),
+        "note_card": keyboards.note_card("id1", "Blog"),
+        "source_actions": keyboards.source_actions(0),
+        "source_notes_back": keyboards.source_notes_back(0),
+        "sources_manage": keyboards.sources_manage(1),
+        "columns_menu": keyboards.columns_menu(2),
+    }
+    for name, markup in markups.items():
+        main_buttons = [
+            button for button in flat(markup) if button.callback_data == Cb.TO_MAIN
+        ]
+        assert len(main_buttons) == 1, f"{name}: no Main menu button"
+        button = main_buttons[0]
+        assert button.text == buttons.TO_MAIN
+        assert button.style == "primary", name

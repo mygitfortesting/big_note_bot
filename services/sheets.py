@@ -32,6 +32,7 @@ ID_HEADER = "ID"
 SOURCE_HEADER = "SOURCE"
 TITLE_HEADER = "TITLE"
 SCREEN_HEADER = "SCREEN"
+STATUS_HEADER = "STATUS"
 COMMENT_HEADER = "COMMENT"
 
 #: Базовая шапка листа заметок (совпадает с config.NOTES_HEADERS).
@@ -42,8 +43,17 @@ BASE_HEADERS: list[str] = [
     "DESCRIPTION",
     "URL",
     SCREEN_HEADER,
+    STATUS_HEADER,
     COMMENT_HEADER,
 ]
+
+STATUS_VALUES: tuple[str, ...] = ("Plan", "In progress", "Done", "Fail")
+_STATUS_ICONS = {
+    "plan": "🗓",
+    "in progress": "⏳",
+    "done": "✅",
+    "fail": "❌",
+}
 
 #: Колонки, которые обязаны стоять в начале, в этом самом порядке.
 LEADING_HEADERS: list[str] = [ID_HEADER, SOURCE_HEADER, TITLE_HEADER]
@@ -57,10 +67,16 @@ _SCREEN_BASE_POSITIONS: tuple[int, ...] = tuple(
 )  # 1-based позиции: SCREEN — 6-я колонка базовой шапки
 
 #: Колонки, которые нельзя удалять. Обязательные ID/SOURCE/TITLE защищены
-#: жёстко, скриншот — по имени и по штатной позиции (``screen_slot_index``).
-PROTECTED_HEADERS: set[str] = {*LEADING_HEADERS, SCREEN_HEADER}
-#: Колонки, которые нельзя переименовывать (у SCREEN служебное значение).
-RENAME_PROTECTED_HEADERS: set[str] = set(LEADING_HEADERS)
+#: жёстко, скриншот — по имени и по штатной позиции (``screen_slot_index``),
+#: STATUS — служебная колонка статусов заметок перед ``COMMENT``.
+PROTECTED_HEADERS: set[str] = {
+    *LEADING_HEADERS,
+    SCREEN_HEADER,
+    STATUS_HEADER,
+    COMMENT_HEADER,
+}
+#: Колонки, которые нельзя переименовывать (у SCREEN/STATUS служебное значение).
+RENAME_PROTECTED_HEADERS: set[str] = {*LEADING_HEADERS, STATUS_HEADER}
 
 _EMPTY_VALUES = {"", "—", "-"}
 _PROMPT_ROW_NAME = "AI_PROMT"
@@ -522,20 +538,50 @@ def screen_column_index(headers: list[str]) -> int | None:
     return _index_of(headers, SCREEN_HEADER)
 
 
+def status_column_index(headers: Sequence[str]) -> int | None:
+    """Номер колонки STATUS (1-based) или None, если её нет в шапке."""
+    return _index_of(headers, STATUS_HEADER)
+
+
+def normalize_status(value: str | None) -> str:
+    """Канонический статус; пустые значения и неподдерживаемые статусы пусты."""
+    normalized = (value or "").strip().casefold()
+    if normalized in {"", "-", "—", "empty"}:
+        return ""
+    return next(
+        (status for status in STATUS_VALUES if status.casefold() == normalized),
+        "",
+    )
+
+
+def status_icon(value: str | None) -> str:
+    """Значок поддерживаемого статуса или пустая строка."""
+    normalized = normalize_status(value)
+    return _STATUS_ICONS.get(normalized.casefold(), "")
+
+
 def screen_slot_index(headers: Sequence[str]) -> int | None:
     """
     Штатная позиция колонки скриншотов (1-based) или None.
 
     Сначала ищем колонку по имени ``SCREEN``. Если её переименовали, берём
-    её позицию перед ``COMMENT`` (если она есть в шапке), и только потом
-    базовую позицию из ``_SCREEN_BASE_POSITIONS``.
+    позицию перед ``COMMENT`` без учёта служебной ``STATUS`` (она всегда
+    стоит непосредственно перед ``COMMENT``, а SCREEN — перед ней), и только
+    потом базовую позицию из ``_SCREEN_BASE_POSITIONS``.
     """
     by_name = _index_of(headers, SCREEN_HEADER)
     if by_name is not None:
         return by_name
     comment_col = comment_column_index(list(headers))
-    if comment_col is not None and comment_col > len(LEADING_HEADERS) + 1:
-        return comment_col - 1
+    if comment_col is None:
+        for position in _SCREEN_BASE_POSITIONS:
+            if position <= len(headers):
+                return position
+        return None
+    status_col = status_column_index(headers)
+    slot = comment_col - 2 if status_col == comment_col - 1 else comment_col - 1
+    if slot > len(LEADING_HEADERS):
+        return slot
     for position in _SCREEN_BASE_POSITIONS:
         if position <= len(headers):
             return position
@@ -643,6 +689,18 @@ class NoteRepository(_SheetBound):
 
     def headers(self, values: list[list[str]] | None = None) -> list[str]:
         return headers_of(values if values is not None else self._all_values())
+
+    def ensure_status_column(self) -> None:
+        """Добавляет STATUS перед COMMENT в старой таблице, сохраняя строки."""
+        values = self._all_values()
+        headers = headers_of(values)
+        if not headers or status_column_index(headers) is not None:
+            return
+        insert_at = comment_column_index(headers) or len(headers) + 1
+        self.sheet.insert_cols(
+            [[STATUS_HEADER]], col=insert_at, value_input_option="RAW"
+        )
+        invalidate_cache(self._user_id)
 
     def list_sources(self, values: list[list[str]] | None = None) -> list[str]:
         """Уникальные источники (колонка SOURCE), по алфавиту без учёта регистра."""
@@ -1314,11 +1372,18 @@ class ColumnService(_SheetBound):
         if not new_name:
             raise ValueError("Column name must not be empty.")
         headers = self.headers()
+        if (
+            new_name.casefold() == STATUS_HEADER.casefold()
+            and status_column_index(headers) is not None
+        ):
+            raise ValueError("Column STATUS already exists.")
+        status_col = status_column_index(headers)
         comment_col = comment_column_index(headers)
-        if comment_col is not None:
-            # insert_cols сдвигает COMMENT и все её данные вправо на 1 колонку
+        insert_at = status_col or comment_col
+        if insert_at is not None:
+            # STATUS, если есть, остаётся последней колонкой перед COMMENT.
             self.sheet.insert_cols(
-                [[new_name]], col=comment_col, value_input_option="RAW"
+                [[new_name]], col=insert_at, value_input_option="RAW"
             )
         else:
             target_col = len(headers) + 1
@@ -1392,6 +1457,12 @@ class ColumnService(_SheetBound):
                 f"Column {width} ({COMMENT_HEADER}) is a service column "
                 "and must stay last."
             )
+        status_col = status_column_index(headers)
+        if status_col is not None:
+            has_comment = comment_column_index(headers) is not None
+            expected_status_position = width - 1 if has_comment else width
+            if order[expected_status_position - 1] != status_col:
+                raise ValueError("Column STATUS must stay immediately before COMMENT.")
         rows = [pad_row(row, width) for row in data]
         reordered = [[cell(row, index - 1) for index in order] for row in rows]
         last_col = column_letter(width)
@@ -1425,6 +1496,9 @@ class ColumnService(_SheetBound):
         leading_len = min(len(LEADING_HEADERS), width)
         full_order = list(range(1, leading_len + 1))
         full_order.extend(middle_indexes[position - 1] for position in order)
+        status_col = status_column_index(headers)
+        if status_col is not None:
+            full_order.append(status_col)
         if comment_column_index(headers) is not None:
             full_order.append(width)
         return self.reorder(full_order)
@@ -1433,8 +1507,11 @@ class ColumnService(_SheetBound):
         """Номера (1-based) изменяемых колонок — между TITLE и COMMENT."""
         first_free = len(LEADING_HEADERS) + 1
         last_free = len(headers)
+        status_col = status_column_index(headers)
+        if status_col is not None:
+            last_free = min(last_free, status_col - 1)
         if comment_column_index(headers) is not None:
-            last_free = len(headers) - 1
+            last_free = min(last_free, len(headers) - 1)
         return [index for index in range(first_free, last_free + 1)]
 
 
@@ -1448,6 +1525,8 @@ __all__ = [
     "RENAME_PROTECTED_HEADERS",
     "SCREEN_HEADER",
     "SOURCE_HEADER",
+    "STATUS_HEADER",
+    "STATUS_VALUES",
     "TITLE_HEADER",
     "ColumnService",
     "NoteRepository",
@@ -1467,5 +1546,8 @@ __all__ = [
     "screen_column_index",
     "screen_slot_index",
     "source_column_index",
+    "status_column_index",
+    "normalize_status",
+    "status_icon",
     "title_column_index",
 ]

@@ -21,9 +21,11 @@ def note_row(
     url: str = "",
     screen: str = "",
     comment: str = "",
+    status: str = "",
 ) -> list[str]:
-    """Строка заметки в порядке базовой шапки (ID..COMMENT)."""
-    return [note_id, source, title, description, url, screen, comment]
+    """Строка заметки в порядке базовой шапки (ID, SOURCE, TITLE, ...,
+    STATUS, COMMENT)."""
+    return [note_id, source, title, description, url, screen, status, comment]
 
 
 def sheet_with_notes(

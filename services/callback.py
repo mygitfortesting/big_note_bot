@@ -66,6 +66,7 @@ class Cb:
     SRC_ALL_NOTES = "src_all"
     #: Страница списка заметок источника (``src_page:<index>:<page>``).
     SRC_PAGE = "src_page"
+    SRC_STATUS_FILTER = "src_status"
 
     # --- Мастер заполнения новой заметки ---
     #: «⏭ Next» — следующая колонка мастера (``wiz_next:<note_id>``).
@@ -95,6 +96,8 @@ class Cb:
     #: Навигация к соседним заметкам источника (в callback только note_id).
     NOTE_PREV = "note_prev"
     NOTE_NEXT = "note_next"
+    NOTE_STATUS = "note_status"
+    NOTE_STATUS_CLEAR = "note_status_clear"
     #: «⬅️ Back» из карточки: возврат к списку заметок источника по ``note_id``
     #: (имя источника в callback_data не передаётся — в нём может быть ``:``).
     NOTE_BACK = "note_back"
@@ -201,6 +204,19 @@ class Cb:
         return cls._join(cls.SRC_PAGE, index, page, mode)
 
     @classmethod
+    def src_status_filter(cls, index: int, status: str) -> str:
+        """Фильтр источника по номеру, без имени источника в callback_data."""
+        return cls._join(cls.SRC_STATUS_FILTER, index, status)
+
+    @classmethod
+    def parse_source_status_filter(cls, data: str) -> tuple[int, str] | None:
+        """(номер источника, slug статуса) из ``src_status:<index>:<status>``."""
+        parts = cls._split(data, cls.SRC_STATUS_FILTER)
+        if not parts or len(parts) < 2 or not parts[0].isdigit() or not parts[1]:
+            return None
+        return int(parts[0]), parts[1]
+
+    @classmethod
     def parse_source_index(cls, data: str, prefix: str) -> int | None:
         """Номер источника (0-based) из callback ``prefix:<index>``."""
         parts = cls._split(data, prefix)
@@ -258,6 +274,24 @@ class Cb:
     def note_next(cls, note_id: str) -> str:
         """Перейти к следующей заметке источника по ``note_id``."""
         return cls._join(cls.NOTE_NEXT, note_id)
+
+    @classmethod
+    def note_status(cls, note_id: str, status: str) -> str:
+        """Установить статус заметки; параметр — короткое имя статуса."""
+        return cls._join(cls.NOTE_STATUS, note_id, status)
+
+    @classmethod
+    def note_status_clear(cls, note_id: str) -> str:
+        """Сбросить статус заметки."""
+        return cls._join(cls.NOTE_STATUS_CLEAR, note_id)
+
+    @classmethod
+    def parse_note_status(cls, data: str) -> tuple[str, str] | None:
+        """(note_id, status) из ``note_status:<note_id>:<status>``."""
+        parts = cls._split(data, cls.NOTE_STATUS, 1)
+        if not parts or not parts[0] or len(parts) < 2 or not parts[1]:
+            return None
+        return parts[0], parts[1]
 
     @classmethod
     def note_back(cls, note_id: str) -> str:

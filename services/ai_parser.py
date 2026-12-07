@@ -135,8 +135,9 @@ _MAX_REDIRECTS = 3
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 #: Сколько символов страницы отдаём модели: остальное всё равно не нужно.
 PAGE_TEXT_LIMIT = 4000
-#: Служебные колонки листа: их заполняет не модель, а сам сценарий.
-SERVICE_HEADERS = {"ID", "SOURCE", "TITLE", "SCREEN", "COMMENT"}
+#: Служебные колонки листа: их заполняет не модель, а сам сценарий
+#: (STATUS ставится кнопками в карточке).
+SERVICE_HEADERS = {"ID", "SOURCE", "TITLE", "SCREEN", "STATUS", "COMMENT"}
 #: Служебные ключи ответа модели — это не колонки листа.
 _META_KEYS = {"source", "title", "fields", "extra_fields", "screen"}
 #: Начало ссылки: по нему отличаем ссылку от пересланного текста.
@@ -293,7 +294,7 @@ def field_headers(
     """
     Заполняемые AI колонки листа — в порядке шапки.
 
-    Убираем служебные ``ID``/``SOURCE``/``TITLE``/``COMMENT`` и колонку
+    Убираем служебные ``ID``/``SOURCE``/``TITLE``/``STATUS``/``COMMENT`` и колонку
     скриншотов: даже если её переименовали, она узнаётся по штатной позиции
     (``screen_position`` из ``screen_slot_index``). Новые колонки пользователя
     (``SUMMARY``, ``SALARY``, ...) попадают в схему без правок кода.
@@ -1001,7 +1002,7 @@ def draft_fields(draft: AiNoteDraft) -> dict[str, str]:
 
     Это всё, что модель вернула по шапке пользователя (``SUMMARY``, ``PRICE``,
     ``URL``, ...), плюс ``SCREEN`` с file_id фото. Служебные ``ID``,
-    ``SOURCE``, ``TITLE`` и ``COMMENT`` пишутся отдельно (``create``).
+    ``SOURCE``, ``TITLE``, ``STATUS`` и ``COMMENT`` пишутся отдельно (``create``).
     """
     fields: dict[str, str] = {
         name.strip(): value

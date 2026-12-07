@@ -32,7 +32,7 @@ USERS_SHEET = "Users"
 NOTES_SHEET_TEMPLATE = "Notes_{user_id}"
 
 #: Шапка нового листа заметок. Порядок служебных колонок фиксирован:
-#: ID -> SOURCE -> TITLE ... -> SCREEN ... -> COMMENT.
+#: ID -> SOURCE -> TITLE ... -> SCREEN ... -> STATUS -> COMMENT.
 NOTES_HEADERS = [
     "ID",
     "SOURCE",
@@ -40,6 +40,7 @@ NOTES_HEADERS = [
     "DESCRIPTION",
     "URL",
     "SCREEN",
+    "STATUS",
     "COMMENT",
 ]
 

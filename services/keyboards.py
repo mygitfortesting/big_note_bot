@@ -16,6 +16,8 @@ from services.callback import Cb
 #: Сколько кнопок показывать в одном списке (Telegram: до 100, но листать
 #: такое количество неудобно, поэтому длинные списки режутся).
 PAGE_SIZE = 40
+#: Синяя кнопка: возврат в главное меню всегда «primary».
+PRIMARY_STYLE = "primary"
 
 
 def _rows(
@@ -51,8 +53,10 @@ def _button(text: str, callback_data: str) -> InlineKeyboardButton:
 
 
 def to_main_row() -> InlineKeyboardButton:
-    """Кнопка «🏠 Main menu» — ведёт в главное меню."""
-    return _button(buttons.TO_MAIN, Cb.TO_MAIN)
+    """Кнопка «🏠 Main menu» — ведёт в главное меню (синяя, ``primary``)."""
+    return InlineKeyboardButton(
+        text=buttons.TO_MAIN, callback_data=Cb.TO_MAIN, style=PRIMARY_STYLE
+    )
 
 
 def cancel_row() -> InlineKeyboardButton:
@@ -188,6 +192,31 @@ def source_delete_confirm_button(index: int) -> InlineKeyboardButton:
     return _button(buttons.CONFIRM_DELETE, Cb.src_del_confirm(index))
 
 
+def source_status_filter_button(
+    index: int, status: str, label: str
+) -> InlineKeyboardButton:
+    """Фильтр заметок источника; в callback передаётся только его индекс."""
+    return _button(label, Cb.src_status_filter(index, status))
+
+
+def status_filter_rows(index: int) -> list[list[InlineKeyboardButton]]:
+    """Ряды фильтра по статусу: ``All`` + значки ``Plan``/``In progress``/
+    ``Done``/``Fail``. Показываются только там, где у источника есть хотя бы
+    одна заметка со статусом."""
+    return _rows(
+        [
+            source_status_filter_button(index, "all", buttons.STATUS_FILTER_ALL),
+            source_status_filter_button(index, "plan", buttons.STATUS_PLAN_BUTTON),
+            source_status_filter_button(
+                index, "in_progress", buttons.STATUS_IN_PROGRESS_BUTTON
+            ),
+            source_status_filter_button(index, "done", buttons.STATUS_DONE_BUTTON),
+            source_status_filter_button(index, "fail", buttons.STATUS_FAIL_BUTTON),
+        ],
+        3,
+    )
+
+
 def source_back_to_manage_button(index: int) -> InlineKeyboardButton:
     """«⬅️ Back» на экран источника — отмена подтверждения удаления."""
     return _button(buttons.BACK, Cb.src_manage(index))
@@ -239,6 +268,16 @@ def note_source_back_button(note_id: str) -> InlineKeyboardButton:
     ломает разбор ``prefix:<source>`` и кнопка вела бы в пустой экран.
     """
     return _button(buttons.BACK, Cb.note_back(note_id))
+
+
+def note_status_button(note_id: str, status: str, label: str) -> InlineKeyboardButton:
+    """Быстро установить статус заметки."""
+    return _button(label, Cb.note_status(note_id, status))
+
+
+def note_status_clear_button(note_id: str) -> InlineKeyboardButton:
+    """Очистить статус заметки."""
+    return _button(buttons.CLEAR_STATUS, Cb.note_status_clear(note_id))
 
 
 def column_rename_button(col_index: int) -> InlineKeyboardButton:
@@ -344,6 +383,7 @@ def source_actions(
     source: str = "",
     page: int = 0,
     total: int | None = None,
+    has_status: bool = False,
 ) -> InlineKeyboardMarkup:
     """
     Экран источника: все заметки в тексте номерами и действия над источником.
@@ -353,11 +393,14 @@ def source_actions(
     содержимое — через «📖 Show all notes». ``note_ids`` / ``page`` / ``total``
     остаются в сигнатуре ради совместимости вызовов.
     """
-    rows = [
-        [source_all_notes_button(index), source_add_note_button(index)],
-        [source_rename_button(index), source_delete_button(index)],
-    ]
-    rows.append([back_to_sources_button(), to_main_row()])
+    rows = status_filter_rows(index) if has_status else []
+    rows.extend(
+        [
+            [source_all_notes_button(index), source_add_note_button(index)],
+            [source_rename_button(index), source_delete_button(index)],
+            [back_to_sources_button(), to_main_row()],
+        ]
+    )
     return _markup(rows)
 
 
@@ -373,8 +416,9 @@ def source_notes_back(
 
     Все заметки выводятся целиком одним текстом (при необходимости —
     частями), поэтому ни кнопок-номеров, ни пагинации нет: заметка
-    открывается вводом номера в чат. ``note_ids`` / ``source`` / ``page`` /
-    ``total`` остаются в сигнатуре ради совместимости вызовов.
+    открывается вводом номера в чат. Фильтр по статусу живёт на компактном
+    экране источника, здесь только значки статусов в тексте. ``note_ids`` /
+    ``source`` / ``page`` / ``total`` остаются в сигнатуре ради совместимости.
     """
     rows = [[source_back_to_manage_button(index), to_main_row()]]
     return _markup(rows)
@@ -423,6 +467,7 @@ def note_card(
     source: str,
     prev_note_id: str | None = None,
     next_note_id: str | None = None,
+    status: str = "",
 ) -> InlineKeyboardMarkup:
     """Карточка заметки с действиями и доступной навигацией по источнику."""
     back_button = note_source_back_button(note_id) if source else cancel_row()
@@ -430,6 +475,21 @@ def note_card(
         [note_edit_menu_button(note_id), note_delete_ask_button(note_id)],
         [note_photo_button(note_id)],
     ]
+    rows.extend(
+        _rows(
+            [
+                note_status_button(note_id, "plan", buttons.STATUS_PLAN_BUTTON),
+                note_status_button(
+                    note_id, "in_progress", buttons.STATUS_IN_PROGRESS_BUTTON
+                ),
+                note_status_button(note_id, "done", buttons.STATUS_DONE_BUTTON),
+                note_status_button(note_id, "fail", buttons.STATUS_FAIL_BUTTON),
+            ],
+            2,
+        )
+    )
+    if status:
+        rows.append([note_status_clear_button(note_id)])
     navigation = []
     if prev_note_id:
         navigation.append(note_prev_button(note_id))
@@ -613,6 +673,7 @@ __all__ = [
     "source_notes_back",
     "source_rename_button",
     "sources",
+    "status_filter_rows",
     "sources_button",
     "sources_manage",
     "sync_button",

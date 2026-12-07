@@ -15,15 +15,23 @@ from aiogram.fsm.context import FSMContext
 
 from handlers.notes_common import (
     NoteStates,
+    has_any_status,
     note_title,
     render_or_send,
     repo_of,
+    status_from_slug,
     write_user_id,
 )
 from handlers.wizard_handler import ask_note_title
 from services import buttons, keyboards
 from services.callback import Cb
-from services.sheets import SOURCE_HEADER, Note, NoteRepository
+from services.sheets import (
+    SOURCE_HEADER,
+    Note,
+    NoteRepository,
+    normalize_status,
+    status_icon,
+)
 from services.telegram_io import (
     ack_callback,
     alert,
@@ -36,7 +44,9 @@ from services.telegram_io import (
 from services.text_utils import (
     _numbered_lines,
     escape_html,
+    matches_status,
     note_card_lines,
+    note_status_icon,
     notes_digest_text,
     with_min_width,
 )
@@ -237,6 +247,7 @@ async def show_source_screen(
     repo: NoteRepository,
     source: str,
     edit: bool = False,
+    status_filter: str = "",
 ) -> None:
     """
     Единый экран источника: заметки номерами и все действия над источником.
@@ -250,7 +261,11 @@ async def show_source_screen(
     режется на части ``send_parts`` по лимиту Telegram. Внизу — подсказка,
     что заметку можно открыть номером из чата.
     ``edit`` перерисовывает текущее сообщение вместо отправки нового.
+    ``status_filter`` ограничивает список одним статусом; фильтр задают
+    кнопки на экране (slug ``in_progress`` или канонический ``In progress``),
+    а заголовок экрана показывает выбранный статус.
     """
+    filtered = normalize_status(status_from_slug(status_filter) or status_filter)
     try:
         sources, notes, headers = await asyncio.to_thread(
             repo.source_screen_data, source
@@ -267,7 +282,9 @@ async def show_source_screen(
     if index is None:
         await show_main_menu(event, buttons.SOURCE_LOST, keyboards.back_to_main())
         return
-    note_ids = [note.note_id for note in notes]
+    has_status = has_any_status(notes, headers)
+    shown = [note for note in notes if matches_status(headers, note.values, filtered)]
+    note_ids = [note.note_id for note in shown]
     if state is not None:
         count_by_source = {saved.strip().lower(): count for saved, count in counts}
         count_by_source[source.strip().lower()] = len(notes)
@@ -279,13 +296,13 @@ async def show_source_screen(
             # Номер из чата сохраняет соответствие с полным списком заметок.
             source_note_ids=note_ids,
         )
-    text = _source_screen_text(source, notes, headers)
-    if notes:
+    text = _source_screen_text(source, shown, headers, status=filtered)
+    if shown:
         text = text + "\n\n" + buttons.SOURCE_NOTES_NUMBER_HINT
     await render_or_send(
         event,
         text,
-        keyboards.source_actions(index, note_ids, source),
+        keyboards.source_actions(index, note_ids, source, has_status=has_status),
         edit=edit,
     )
 
@@ -299,16 +316,27 @@ def _index_in(sources: list[str], source: str) -> int | None:
     return None
 
 
-def _source_screen_text(source: str, notes: list[Note], headers: list[str]) -> str:
+def _source_screen_text(
+    source: str, notes: list[Note], headers: list[str], status: str = ""
+) -> str:
     """Заголовок источника и нумерованный список всех его заметок.
 
     Нумерация сквозная (1..N) и совпадает с порядком ``source_note_ids``,
-    поэтому номер из чата открывает именно ту заметку.
+    поэтому номер из чата открывает именно ту заметку. У заметок со
+    статусом перед названием — значок (🗓 ⏳ ✅ ❌); строка ``Status:`` —
+    только на отсфильтрованном экране.
     """
     head = buttons.SOURCE_MANAGE_PROMPT.format(source=escape_html(source))
+    if status:
+        head += "\n" + buttons.STATUS_FILTER_PROMPT.format(
+            status=f"{status_icon(status)} {escape_html(status)}"
+        )
     if not notes:
         return with_min_width(head)
-    lines = _numbered_lines([note_title(note, headers) for note in notes])
+    lines = _numbered_lines(
+        [note_title(note, headers) for note in notes],
+        icons=[note_status_icon(headers, note.values) for note in notes],
+    )
     return head + "\n" + "\n".join(lines)
 
 
@@ -341,13 +369,21 @@ async def _send_all_notes(
     index: int,
     source: str,
     edit: bool = False,
+    status_filter: str = "",
 ) -> None:
     """Заметки источника с полным содержанием — все сразу, без обрезки.
 
     Длинный текст безопасно режется на части по лимиту Telegram (``send_parts``
     внутри ``render_or_send``): кнопки возврата — только на последней части.
+    ``status_filter`` оставляет заметки одного статуса; номер и значок
+    статуса считаются по этому списку (с 1).
     """
-    notes = await asyncio.to_thread(repo.list_by_source, source)
+    filtered = normalize_status(status_from_slug(status_filter) or status_filter)
+    headers = await asyncio.to_thread(repo.headers)
+    all_notes = await asyncio.to_thread(repo.list_by_source, source)
+    notes = [
+        note for note in all_notes if matches_status(headers, note.values, filtered)
+    ]
     note_ids = [note.note_id for note in notes]
     await state.update_data(source_note_ids=note_ids)
     if not notes:
@@ -358,13 +394,54 @@ async def _send_all_notes(
         )
         return
     cards = await asyncio.to_thread(_notes_digest, repo, notes)
+    icons = [note_status_icon(headers, note.values) for note in notes]
     text = (
-        notes_digest_text(source, len(notes), cards)
+        notes_digest_text(source, len(notes), cards, status_icons=icons)
         + "\n\n"
         + buttons.SOURCE_NOTES_NUMBER_HINT
     )
     markup = keyboards.source_notes_back(index, note_ids, source)
     await render_or_send(event, text, markup, edit=edit)
+
+
+@sources_router.callback_query(F.data.startswith(f"{Cb.SRC_STATUS_FILTER}:"))
+async def cb_source_status_filter(
+    callback: types.CallbackQuery, state: FSMContext
+) -> None:
+    """Фильтр статуса на экране источника: перерисовывает тот же экран.
+
+    «All» сбрасывает фильтр и показывает все заметки; любой другой статус
+    оставляет только заметки с ним. Имя источника берётся из FSM (или из
+    таблицы): в callback_data едет только номер источника.
+    """
+    await ack_callback(callback)
+    parsed = Cb.parse_source_status_filter(callback.data or "")
+    if parsed is None:
+        return
+    index, slug = parsed
+    repo = repo_of(callback)
+    if repo is None:
+        return
+    source = await _page_source(callback, state, repo, index)
+    if source is None:
+        return
+    # В callback_data едет slug (``in_progress``), а фильтру нужен канонический
+    # статус (``In progress``): иначе normalize_status вернёт пусто и экран
+    # покажет все заметки, будто фильтра нет.
+    wanted = "" if slug == "all" else status_from_slug(slug)
+    if slug != "all" and not wanted:
+        return
+    try:
+        await show_source_screen(
+            callback,
+            state,
+            repo,
+            source,
+            edit=True,
+            status_filter=wanted,
+        )
+    except Exception as e:
+        await send_error_message(callback, e)
 
 
 @sources_router.callback_query(F.data.startswith(f"{Cb.SRC_ALL_NOTES}:"))

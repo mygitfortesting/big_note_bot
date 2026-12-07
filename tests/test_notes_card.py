@@ -15,8 +15,11 @@ from services.sheets import (
     COMMENT_HEADER,
     SCREEN_HEADER,
     SOURCE_HEADER,
+    STATUS_HEADER,
     TITLE_HEADER,
     Note,
+    normalize_status,
+    status_icon,
 )
 from services.telegram_io import _is_quota_error
 from services.text_utils import (
@@ -51,9 +54,9 @@ def _make_context(headers: list[str] | None = None, **fields: str) -> NoteContex
     [
         pytest.param(
             NOTES_HEADERS,
-            ["id1", "Blog", "Post", "Desc", "", "", "Nice"],
+            ["id1", "Blog", "Post", "Desc", "", "", "", "Nice"],
             ["SOURCE:", "TITLE:", "DESCRIPTION:", "COMMENT:"],
-            ["URL", SCREEN_HEADER, "<b>ID:</b>"],
+            ["URL", SCREEN_HEADER, "<b>ID:</b>", "STATUS"],
             id="only-filled-fields",
         ),
         pytest.param(
@@ -72,9 +75,9 @@ def _make_context(headers: list[str] | None = None, **fields: str) -> NoteContex
         ),
         pytest.param(
             [*NOTES_HEADERS[:-1], "PRICE", COMMENT_HEADER],
-            ["id1", "Shop", "Item", "", "", "", "10$", ""],
+            ["id1", "Shop", "Item", "", "", "", "", "10$", ""],
             ["PRICE:"],
-            [COMMENT_HEADER],
+            [COMMENT_HEADER, "STATUS"],
             id="custom-columns",
         ),
     ],
@@ -126,7 +129,7 @@ def test_note_context_reads_screen_file_id() -> None:
 
 
 def test_note_card_buttons() -> None:
-    """В карточке 5 кнопок, и правка открывает меню колонок, не ячейку."""
+    """Карточка: правка, удаление, скриншот, статусы и навигация."""
     markup = keyboards.note_card("id1", "Blog")
     keyboard = flat(markup)
     texts = [button.text for button in keyboard]
@@ -136,9 +139,17 @@ def test_note_card_buttons() -> None:
         buttons.EDIT_FIELD,
         buttons.DELETE_NOTE,
         buttons.PHOTO,
+        buttons.STATUS_PLAN_BUTTON,
+        buttons.STATUS_IN_PROGRESS_BUTTON,
+        buttons.STATUS_DONE_BUTTON,
+        buttons.STATUS_FAIL_BUTTON,
         buttons.BACK,
         buttons.TO_MAIN,
     ]
+    # Статус пустой: сбрасывать нечего, кнопки «Clear status» нет.
+    assert buttons.CLEAR_STATUS not in texts
+    assert Cb.note_status("id1", "plan") in datas
+    assert Cb.note_status("id1", "in_progress") in datas
     assert not any(
         label in texts
         for label in (
@@ -238,6 +249,110 @@ def test_note_card_has_no_neighbor_navigation_without_siblings(
     assert not any(
         data.startswith((f"{Cb.NOTE_PREV}:", f"{Cb.NOTE_NEXT}:")) for data in datas
     )
+
+
+# --- Статус заметки ---
+
+
+@pytest.mark.parametrize(
+    ("raw", "status", "icon"),
+    [
+        pytest.param("Plan", "Plan", "🗓", id="plan"),
+        pytest.param(" in progress ", "In progress", "⏳", id="in-progress"),
+        pytest.param("DONE", "Done", "✅", id="done-case"),
+        pytest.param("fail", "Fail", "❌", id="fail-lower"),
+        pytest.param("", "", "", id="empty"),
+        pytest.param("-", "", "", id="dash"),
+        pytest.param("—", "", "", id="emdash"),
+        pytest.param("Empty", "", "", id="empty-word"),
+        pytest.param("Unknown", "", "", id="unknown"),
+    ],
+)
+def test_note_status_normalization(raw: str, status: str, icon: str) -> None:
+    """Статус без учёта регистра/пробелов; ``Empty`` и прочерки — не статус."""
+    assert normalize_status(raw) == status
+    assert status_icon(raw) == icon
+
+
+@pytest.mark.parametrize(
+    ("status", "label"),
+    [
+        pytest.param("Plan", "🗓 <b>Plan</b>", id="plan"),
+        pytest.param("In progress", "⏳ <b>In progress</b>", id="in-progress"),
+        pytest.param("done", "✅ <b>Done</b>", id="done-case"),
+        pytest.param("Fail", "❌ <b>Fail</b>", id="fail"),
+    ],
+)
+def test_card_shows_filled_status_on_top(status: str, label: str) -> None:
+    """Заполненный статус — первым блоком карточки, в самой карточке его нет."""
+    ctx = _make_context(ID="id1", SOURCE="Blog", TITLE="Post", STATUS=status)
+    lines = note_card_lines(NOTES_HEADERS, ctx.note.values, title="Post")
+
+    assert lines[0] == label
+    assert lines[1] == "<b>Post</b>"
+    assert not any("STATUS:" in line for line in lines)
+
+
+@pytest.mark.parametrize("empty", ["", "-", "—", "Empty", "  "])
+def test_card_hides_empty_status(empty: str) -> None:
+    """Пустой/сброшенный статус в карточке не выводится и не добавляет кнопок."""
+    ctx = _make_context(ID="id1", SOURCE="Blog", TITLE="Post", STATUS=empty)
+    text = "\n".join(note_card_lines(NOTES_HEADERS, ctx.note.values))
+
+    assert ctx.status == ""
+    assert not any(icon in text for icon in ("🗓", "⏳", "✅", "❌"))
+    assert "STATUS" not in text
+
+
+def test_card_with_status_offers_clear_button() -> None:
+    """Заполненный статус добавляет «Clear status» и подсвечивает текущий."""
+    markup = keyboards.note_card("id1", "Blog", status="In progress")
+    texts = [button.text for button in flat(markup)]
+    datas = [button.callback_data for button in flat(markup)]
+
+    assert texts.count(buttons.CLEAR_STATUS) == 1
+    assert Cb.note_status_clear("id1") in datas
+
+
+@pytest.mark.parametrize(
+    ("raw", "status"),
+    [
+        pytest.param("plan", "Plan", id="plan"),
+        pytest.param("in_progress", "In progress", id="in-progress"),
+        pytest.param("done", "Done", id="done"),
+        pytest.param("fail", "Fail", id="fail"),
+    ],
+)
+def test_card_status_button_writes_status(
+    use_repo: UseRepo, raw: str, status: str
+) -> None:
+    """Нажатие кнопки статуса пишет STATUS в таблицу и перерисовывает карточку."""
+    repo, sheet = repo_for([note_row("1", "Blog", "Post")])
+    use_repo(repo)
+
+    status_callback = callback(Cb.note_status("1", raw))
+    asyncio.run(notes_handler.cb_note_status(status_callback))
+
+    assert rows_by_header(sheet)[0][STATUS_HEADER] == status
+    sent = status_callback.message.sent[-1]
+    assert status in sent["text"]
+    texts = [button.text for button in flat(sent["reply_markup"])]
+    assert buttons.CLEAR_STATUS in texts
+
+
+def test_clear_status_empties_cell(use_repo: UseRepo) -> None:
+    """«Clear status» очищает STATUS, карточка больше его не показывает."""
+    repo, sheet = repo_for([note_row("1", "Blog", "Post", status="Done")])
+    use_repo(repo)
+
+    clear_callback = callback(Cb.note_status_clear("1"))
+    asyncio.run(notes_handler.cb_note_status_clear(clear_callback))
+
+    assert rows_by_header(sheet)[0][STATUS_HEADER] == ""
+    sent = clear_callback.message.sent[-1]
+    assert "Done" not in sent["text"]
+    texts = [button.text for button in flat(sent["reply_markup"])]
+    assert buttons.CLEAR_STATUS not in texts
 
 
 def test_edit_field_accepts_any_column_except_id_and_screen() -> None:
