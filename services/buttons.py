@@ -22,8 +22,8 @@ NEW_SOURCE = "➕ New source"
 EDIT_FIELD = "✏️ Edit field"
 PHOTO = "🖼 Add/Replace screenshot"
 DELETE_NOTE = "🗑 Delete"
-PREV_NOTE = "◀️ Prev"
-NEXT_NOTE = "Next ▶️"
+PREV_NOTE = "◀️ Previous Note"
+NEXT_NOTE = "Next Note ▶️"
 ADD_COLUMN = "➕ Add column"
 RENAME_SOURCE = "✏️ Edit source"
 DELETE_SOURCE = "🗑 Delete source"
@@ -36,7 +36,7 @@ SHOW_ALL_NOTES = "📖 Show all notes"
 
 # --- Мастер заполнения новой заметки ---
 #: «⏭ Next» — следующая колонка, «✅ Done» — оставить как есть.
-NEXT_FIELD = "⏭ Next"
+NEXT_FIELD = "⏭ Next Field"
 DONE_NOTE = "✅ Done"
 #: «➕ Add another note» — снова TITLE для того же источника.
 ADD_ANOTHER_NOTE = "➕ Add another note"
