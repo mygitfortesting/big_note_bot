@@ -213,6 +213,16 @@ def note_photo_button(note_id: str) -> InlineKeyboardButton:
     return _button(buttons.PHOTO, Cb.note_photo(note_id))
 
 
+def note_prev_button(note_id: str) -> InlineKeyboardButton:
+    """Перейти к предыдущей заметке в источнике."""
+    return _button(buttons.PREV_NOTE, Cb.note_prev(note_id))
+
+
+def note_next_button(note_id: str) -> InlineKeyboardButton:
+    """Перейти к следующей заметке в источнике."""
+    return _button(buttons.NEXT_NOTE, Cb.note_next(note_id))
+
+
 def note_view_back_button(note_id: str, source: str) -> InlineKeyboardButton:
     """«⬅️ Back» — из подтверждения удаления обратно в карточку.
 
@@ -408,14 +418,26 @@ def _numbered_note_button(
     return _button(str(position), Cb.note_view(note_id, source))
 
 
-def note_card(note_id: str, source: str) -> InlineKeyboardMarkup:
-    """Клавиатура карточки заметки: правка поля, скриншот, удаление и навигация."""
+def note_card(
+    note_id: str,
+    source: str,
+    prev_note_id: str | None = None,
+    next_note_id: str | None = None,
+) -> InlineKeyboardMarkup:
+    """Карточка заметки с действиями и доступной навигацией по источнику."""
     back_button = note_source_back_button(note_id) if source else cancel_row()
     rows: list[list[InlineKeyboardButton]] = [
         [note_edit_menu_button(note_id), note_delete_ask_button(note_id)],
         [note_photo_button(note_id)],
-        [back_button, to_main_row()],
     ]
+    navigation = []
+    if prev_note_id:
+        navigation.append(note_prev_button(note_id))
+    if next_note_id:
+        navigation.append(note_next_button(note_id))
+    if source and navigation:
+        rows.append(navigation)
+    rows.append([back_button, to_main_row()])
     return _markup(rows)
 
 

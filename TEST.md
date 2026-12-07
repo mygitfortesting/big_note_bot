@@ -132,7 +132,10 @@ pytest tests -m "not integration" -q
 | `test_card_fields_separated_by_blank_line` | Поля карточки разделены пустой строкой. |
 | `test_note_context_editable_columns_exclude_id_and_screen` | Текстовая правка недоступна для ID и SCREEN. |
 | `test_note_context_reads_screen_file_id` | file_id скриншота читается из SCREEN. |
-| `test_note_card_buttons` | В карточке 5 кнопок; «✏️ Edit field» открывает меню колонок, а не ячейку; «⬅️ Back» ведёт по `Cb.note_back(note_id)` (без источника — Cancel). |
+| `test_note_card_buttons` | Основные действия карточки; «✏️ Edit field» открывает меню колонок, «⬅️ Back» ведёт по `Cb.note_back(note_id)` (без источника — Cancel). |
+| `test_note_card_neighbor_buttons_only_show_available_directions` | Навигация по соседним заметкам показывается только в доступных направлениях; на краях списка нет перехода по кругу, для единственной заметки кнопок нет. |
+| `test_note_neighbor_navigation_uses_sorted_source_with_colon` | Предыдущая/следующая заметки выбираются по TITLE из актуального списка источника; имя источника с `:` не помещается в `callback_data`. |
+| `test_note_card_has_no_neighbor_navigation_without_siblings` | Для единственной заметки и заметки без SOURCE кнопки перехода не отображаются. |
 | `test_edit_field_accepts_any_column_except_id_and_screen` | Меню правки показывает все колонки, кроме ID и SCREEN. |
 | `test_edit_prompt_for_source_lists_existing_sources` | Правка SOURCE выводит существующие источники в `<code>` (с экранированием) и не предлагает «-»; для URL — наоборот. |
 | `test_edit_prompt_shows_current_value` | Текущее значение ячейки выводится как `Current: <code>...</code>` с экранированием; для пустой ячейки и `-` строка не показывается. |

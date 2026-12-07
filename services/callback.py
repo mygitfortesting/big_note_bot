@@ -92,6 +92,9 @@ class Cb:
     NOTE_EDIT_MENU = "note_edit_menu"
     NOTE_EDIT_CELL = "note_edit_cell"
     NOTE_PHOTO = "note_photo"
+    #: Навигация к соседним заметкам источника (в callback только note_id).
+    NOTE_PREV = "note_prev"
+    NOTE_NEXT = "note_next"
     #: «⬅️ Back» из карточки: возврат к списку заметок источника по ``note_id``
     #: (имя источника в callback_data не передаётся — в нём может быть ``:``).
     NOTE_BACK = "note_back"
@@ -245,6 +248,16 @@ class Cb:
     def note_photo(cls, note_id: str) -> str:
         """Прикрепить/заменить скриншот заметки."""
         return cls._join(cls.NOTE_PHOTO, note_id)
+
+    @classmethod
+    def note_prev(cls, note_id: str) -> str:
+        """Перейти к предыдущей заметке источника по ``note_id``."""
+        return cls._join(cls.NOTE_PREV, note_id)
+
+    @classmethod
+    def note_next(cls, note_id: str) -> str:
+        """Перейти к следующей заметке источника по ``note_id``."""
+        return cls._join(cls.NOTE_NEXT, note_id)
 
     @classmethod
     def note_back(cls, note_id: str) -> str:

@@ -109,8 +109,29 @@ async def show_note(event: types.Message | types.CallbackQuery, note_id: str) ->
     if ctx is None:
         await show_main_menu(event, buttons.NOTE_NOT_FOUND, keyboards.back_to_main())
         return
+    prev_note_id = None
+    next_note_id = None
+    if ctx.source:
+        try:
+            source_notes = await asyncio.to_thread(repo.list_by_source, ctx.source)
+        except Exception as e:
+            await send_error_message(event, e)
+            return
+        current_index = next(
+            (
+                index
+                for index, note in enumerate(source_notes)
+                if note.note_id == ctx.note_id
+            ),
+            None,
+        )
+        if current_index is not None:
+            if current_index > 0:
+                prev_note_id = source_notes[current_index - 1].note_id
+            if current_index + 1 < len(source_notes):
+                next_note_id = source_notes[current_index + 1].note_id
     text = ctx.card_text()
-    markup = keyboards.note_card(ctx.note_id, ctx.source)
+    markup = keyboards.note_card(ctx.note_id, ctx.source, prev_note_id, next_note_id)
     # Утиная типизация: у кнопки есть message, у обычного сообщения — нет.
     # ``answer_photo`` проверяем через getattr (вызываемость, а не isinstance),
     # чтобы работали и двойники в тестах, и mypy видел конкретный метод.
@@ -134,6 +155,48 @@ async def cb_note_view(callback: types.CallbackQuery, state: FSMContext) -> None
     if ref is None:
         return
     await show_note(callback, ref.note_id)
+
+
+@card_router.callback_query(
+    F.data.startswith(f"{Cb.NOTE_PREV}:") | F.data.startswith(f"{Cb.NOTE_NEXT}:")
+)
+async def cb_note_neighbor(callback: types.CallbackQuery, state: FSMContext) -> None:
+    """Открывает соседнюю заметку по текущему отсортированному списку источника."""
+    await ack_callback(callback)
+    data = callback.data or ""
+    prefix = Cb.NOTE_PREV if data.startswith(f"{Cb.NOTE_PREV}:") else Cb.NOTE_NEXT
+    ref = Cb.parse_note(data, prefix)
+    if ref is None:
+        return
+    await state.clear()
+    repo = repo_of(callback)
+    if repo is None:
+        return
+    try:
+        ctx = await asyncio.to_thread(note_context, repo, ref.note_id)
+        if ctx is None or not ctx.source:
+            await show_note(callback, ref.note_id)
+            return
+        source_notes = await asyncio.to_thread(repo.list_by_source, ctx.source)
+    except Exception as e:
+        await send_error_message(callback, e)
+        return
+    current_index = next(
+        (
+            index
+            for index, note in enumerate(source_notes)
+            if note.note_id == ref.note_id
+        ),
+        None,
+    )
+    if current_index is None:
+        await show_note(callback, ref.note_id)
+        return
+    target_index = current_index + (-1 if prefix == Cb.NOTE_PREV else 1)
+    if not 0 <= target_index < len(source_notes):
+        await show_note(callback, ref.note_id)
+        return
+    await show_note(callback, source_notes[target_index].note_id)
 
 
 # --- Правка полей ---

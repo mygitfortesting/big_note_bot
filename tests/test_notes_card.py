@@ -158,6 +158,88 @@ def test_note_card_buttons() -> None:
     assert flat(no_source_markup)[-2].callback_data == Cb.CANCEL_INPUT
 
 
+def test_note_card_neighbor_buttons_only_show_available_directions() -> None:
+    """Показываются только доступные переходы; крайние кнопки не зациклены."""
+    first = flat(keyboards.note_card("id1", "Blog", None, "id2"))
+    middle = flat(keyboards.note_card("id2", "Blog", "id1", "id3"))
+    last = flat(keyboards.note_card("id3", "Blog", "id2", None))
+    single = flat(keyboards.note_card("id1", "Blog"))
+    no_source = flat(keyboards.note_card("id1", ""))
+
+    first_nav = [
+        button.callback_data
+        for button in first
+        if button.callback_data.startswith((f"{Cb.NOTE_PREV}:", f"{Cb.NOTE_NEXT}:"))
+    ]
+    assert first_nav == [Cb.note_next("id1")]
+    first_nav_buttons = [
+        button for button in first if button.callback_data in first_nav
+    ]
+    assert [button.text for button in first_nav_buttons] == [buttons.NEXT_NOTE]
+    assert Cb.note_prev("id1") not in [button.callback_data for button in first]
+    assert Cb.note_prev("id2") in [button.callback_data for button in middle]
+    assert Cb.note_next("id2") in [button.callback_data for button in middle]
+    assert Cb.note_prev("id3") in [button.callback_data for button in last]
+    next_ref = Cb.parse_note(Cb.note_next("n1"), Cb.NOTE_NEXT)
+    assert next_ref is not None and next_ref.note_id == "n1" and not next_ref.source
+    assert not any(
+        button.callback_data.startswith((f"{Cb.NOTE_PREV}:", f"{Cb.NOTE_NEXT}:"))
+        for button in single + no_source
+    )
+
+
+def test_note_neighbor_navigation_uses_sorted_source_with_colon(
+    use_repo: UseRepo,
+) -> None:
+    """Предыдущая/следующая открываются по TITLE внутри источника с двоеточием."""
+    repo, _ = repo_for(
+        [
+            note_row("n2", "Recipes: Breakfast", "Banana"),
+            note_row("n1", "Recipes: Breakfast", "Apple"),
+            note_row("n3", "Recipes: Breakfast", "Carrot"),
+            note_row("other", "Other", "Aardvark"),
+        ]
+    )
+    use_repo(repo)
+
+    next_callback = callback(Cb.note_next("n1"))
+    asyncio.run(notes_handler.cb_note_neighbor(next_callback, FakeState()))
+    next_card = next_callback.message.sent[-1]
+    assert "Banana" in next_card["text"]
+    assert Cb.note_prev("n2") in [
+        button.callback_data for button in flat(next_card["reply_markup"])
+    ]
+    prev_callback = callback(Cb.note_prev("n3"))
+    asyncio.run(notes_handler.cb_note_neighbor(prev_callback, FakeState()))
+    assert "Banana" in prev_callback.message.sent[-1]["text"]
+    assert next_callback.answers and prev_callback.answers
+
+
+@pytest.mark.parametrize(
+    ("rows", "note_id"),
+    [
+        pytest.param([note_row("only", "One", "Alone")], "only", id="single-note"),
+        pytest.param([note_row("empty", "", "Unsorted")], "empty", id="no-source"),
+    ],
+)
+def test_note_card_has_no_neighbor_navigation_without_siblings(
+    use_repo: UseRepo, rows: list[list[str]], note_id: str
+) -> None:
+    """Единственная заметка и заметка без SOURCE не получают кнопки перехода."""
+    repo, _ = repo_for(rows)
+    use_repo(repo)
+    note_message = message()
+
+    asyncio.run(notes_handler.show_note(note_message, note_id))
+
+    datas = [
+        button.callback_data for button in flat(note_message.sent[-1]["reply_markup"])
+    ]
+    assert not any(
+        data.startswith((f"{Cb.NOTE_PREV}:", f"{Cb.NOTE_NEXT}:")) for data in datas
+    )
+
+
 def test_edit_field_accepts_any_column_except_id_and_screen() -> None:
     """Полевая правка доступна для любой колонки, кроме ID и SCREEN."""
     headers = [*NOTES_HEADERS[:-1], "RATING", COMMENT_HEADER]
