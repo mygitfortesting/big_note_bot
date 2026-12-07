@@ -244,7 +244,7 @@ def note_delete_ask_button(note_id: str) -> InlineKeyboardButton:
 
 
 def note_photo_button(note_id: str) -> InlineKeyboardButton:
-    """«🖼 Add/Replace screenshot» — прикрепить скриншот."""
+    """«🖼 Picture» — прикрепить скриншот."""
     return _button(buttons.PHOTO, Cb.note_photo(note_id))
 
 

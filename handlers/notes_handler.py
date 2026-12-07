@@ -356,7 +356,7 @@ async def got_field_value(message: types.Message, state: FSMContext) -> None:
 
 @card_router.callback_query(F.data.startswith(f"{Cb.NOTE_PHOTO}:"))
 async def cb_photo(callback: types.CallbackQuery, state: FSMContext) -> None:
-    """«🖼 Add/Replace screenshot»: ждём фото и сохраним file_id в SCREEN."""
+    """«🖼 Picture»: ждём фото и сохраним file_id в SCREEN."""
     await ack_callback(callback)
     ref = Cb.parse_note(callback.data or "", Cb.NOTE_PHOTO)
     if ref is None:
