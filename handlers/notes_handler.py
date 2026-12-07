@@ -51,6 +51,7 @@ from services.sheets import (
     SOURCE_HEADER,
     STATUS_HEADER,
     STATUS_VALUES,
+    Note,
     NoteRepository,
     screen_column_index,
     source_column_index,
@@ -78,6 +79,20 @@ router = Router(name="notes")
 router.include_router(wizard_router)
 router.include_router(sources_router)
 router.include_router(card_router)
+
+
+def _neighbor_notes(notes: list[Note], note_id: str) -> tuple[Note | None, Note | None]:
+    """Возвращает предыдущую и следующую заметки в упорядоченном списке."""
+    current_index = next(
+        (index for index, note in enumerate(notes) if note.note_id == note_id),
+        None,
+    )
+    if current_index is None:
+        return None, None
+    previous = notes[current_index - 1] if current_index > 0 else None
+    next_index = current_index + 1
+    following = notes[next_index] if next_index < len(notes) else None
+    return previous, following
 
 
 # --- Главное меню ---
@@ -121,19 +136,9 @@ async def show_note(event: types.Message | types.CallbackQuery, note_id: str) ->
         except Exception as e:
             await send_error_message(event, e)
             return
-        current_index = next(
-            (
-                index
-                for index, note in enumerate(source_notes)
-                if note.note_id == ctx.note_id
-            ),
-            None,
-        )
-        if current_index is not None:
-            if current_index > 0:
-                prev_note_id = source_notes[current_index - 1].note_id
-            if current_index + 1 < len(source_notes):
-                next_note_id = source_notes[current_index + 1].note_id
+        prev_note, next_note = _neighbor_notes(source_notes, ctx.note_id)
+        prev_note_id = prev_note.note_id if prev_note is not None else None
+        next_note_id = next_note.note_id if next_note is not None else None
     text = ctx.card_text()
     # Заполненный статус добавляет в клавиатуру кнопку «Clear status».
     markup = keyboards.note_card(
@@ -188,22 +193,12 @@ async def cb_note_neighbor(callback: types.CallbackQuery, state: FSMContext) -> 
     except Exception as e:
         await send_error_message(callback, e)
         return
-    current_index = next(
-        (
-            index
-            for index, note in enumerate(source_notes)
-            if note.note_id == ref.note_id
-        ),
-        None,
-    )
-    if current_index is None:
+    previous, following = _neighbor_notes(source_notes, ref.note_id)
+    neighbor = previous if prefix == Cb.NOTE_PREV else following
+    if neighbor is None:
         await show_note(callback, ref.note_id)
         return
-    target_index = current_index + (-1 if prefix == Cb.NOTE_PREV else 1)
-    if not 0 <= target_index < len(source_notes):
-        await show_note(callback, ref.note_id)
-        return
-    await show_note(callback, source_notes[target_index].note_id)
+    await show_note(callback, neighbor.note_id)
 
 
 # --- Правка полей ---

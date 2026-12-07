@@ -141,6 +141,22 @@ class Cb:
             return None
         return tuple(data[len(marker) :].split(cls._SEP, maxsplit))
 
+    @classmethod
+    def _parse_pair(cls, data: str, prefix: str) -> tuple[str, str] | None:
+        """Два непустых значения из callback ``prefix:<first>:<second>``."""
+        parts = cls._split(data, prefix, 1)
+        if not parts or len(parts) < 2 or not parts[0] or not parts[1]:
+            return None
+        return parts[0], parts[1]
+
+    @classmethod
+    def _parse_index(cls, data: str, prefix: str) -> int | None:
+        """Целочисленный индекс из callback ``prefix:<index>``."""
+        parts = cls._split(data, prefix)
+        if not parts or not parts[0].isdigit():
+            return None
+        return int(parts[0])
+
     # --- Источники ---
 
     @classmethod
@@ -223,10 +239,7 @@ class Cb:
     @classmethod
     def parse_source_index(cls, data: str, prefix: str) -> int | None:
         """Номер источника (0-based) из callback ``prefix:<index>``."""
-        parts = cls._split(data, prefix)
-        if not parts or not parts[0].isdigit():
-            return None
-        return int(parts[0])
+        return cls._parse_index(data, prefix)
 
     @classmethod
     def parse_source_page(cls, data: str, prefix: str) -> tuple[int, int, str] | None:
@@ -292,10 +305,7 @@ class Cb:
     @classmethod
     def parse_note_status(cls, data: str) -> tuple[str, str] | None:
         """(note_id, status) из ``note_status:<note_id>:<status>``."""
-        parts = cls._split(data, cls.NOTE_STATUS, 1)
-        if not parts or not parts[0] or len(parts) < 2 or not parts[1]:
-            return None
-        return parts[0], parts[1]
+        return cls._parse_pair(data, cls.NOTE_STATUS)
 
     @classmethod
     def note_back(cls, note_id: str) -> str:
@@ -368,10 +378,7 @@ class Cb:
     @classmethod
     def parse_wizard_status(cls, data: str) -> tuple[str, str] | None:
         """(note_id, статус) из ``wiz_status:<note_id>:<status>``."""
-        parts = cls._split(data, cls.WIZARD_STATUS, 1)
-        if not parts or not parts[0] or len(parts) < 2 or not parts[1]:
-            return None
-        return parts[0], parts[1]
+        return cls._parse_pair(data, cls.WIZARD_STATUS)
 
     @classmethod
     def parse_wizard_note_id(cls, data: str, prefix: str) -> str | None:
@@ -401,7 +408,4 @@ class Cb:
     @classmethod
     def parse_col(cls, data: str, prefix: str) -> int | None:
         """Номер колонки из callback ``prefix:<col>``."""
-        parts = cls._split(data, prefix)
-        if not parts or not parts[0].isdigit():
-            return None
-        return int(parts[0])
+        return cls._parse_index(data, prefix)

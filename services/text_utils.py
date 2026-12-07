@@ -13,12 +13,18 @@ import re
 from collections.abc import Sequence
 
 from services import buttons
-from services.sheets import normalize_status, status_column_index, status_icon
+from services.sheets import (
+    ID_HEADER,
+    SCREEN_HEADER,
+    normalize_status,
+    status_column_index,
+    status_icon,
+)
 
 #: Лимит текста одного сообщения Telegram.
 MESSAGE_LIMIT = 4096
 #: Служебные колонки, которые НЕ выводятся в карточке заметки.
-_HIDDEN_CARD_HEADERS = {"ID", "SCREEN"}
+_HIDDEN_CARD_HEADERS = {ID_HEADER, SCREEN_HEADER}
 #: Значения, которыми ячейка считается пустой (``Empty`` — тот же сброс).
 _EMPTY_VALUES = {"", "—", "-", "empty"}
 

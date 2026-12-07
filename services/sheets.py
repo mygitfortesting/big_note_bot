@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from config import MAX_COLUMNS, get_sheet
+from config import MAX_COLUMNS, NOTES_HEADERS, get_sheet
 
 logger = logging.getLogger(__name__)
 
@@ -35,17 +35,9 @@ SCREEN_HEADER = "SCREEN"
 STATUS_HEADER = "STATUS"
 COMMENT_HEADER = "COMMENT"
 
-#: Базовая шапка листа заметок (совпадает с config.NOTES_HEADERS).
-BASE_HEADERS: list[str] = [
-    ID_HEADER,
-    SOURCE_HEADER,
-    TITLE_HEADER,
-    "DESCRIPTION",
-    "URL",
-    SCREEN_HEADER,
-    STATUS_HEADER,
-    COMMENT_HEADER,
-]
+#: Базовая шапка листа заметок; отдельный список сохраняет независимость от
+#: config.NOTES_HEADERS при возможном изменении одной из публичных констант.
+BASE_HEADERS: list[str] = list(NOTES_HEADERS)
 
 STATUS_VALUES: tuple[str, ...] = ("Plan", "In progress", "Done", "Fail")
 _STATUS_ICONS = {

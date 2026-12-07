@@ -20,6 +20,10 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.state import State, StatesGroup
 
 from services.sheets import (
+    ID_HEADER,
+    SCREEN_HEADER,
+    SOURCE_HEADER,
+    TITLE_HEADER,
     ColumnService,
     Note,
     NoteRepository,
@@ -41,14 +45,14 @@ logger = logging.getLogger(__name__)
 
 #: Колонки, которые НЕЛЬЗЯ править текстом: ID — ключ записи,
 #: SCREEN — только через приём фото (в ней file_id Telegram).
-NON_EDITABLE_HEADERS = {"ID", "SCREEN"}
+NON_EDITABLE_HEADERS = {ID_HEADER, SCREEN_HEADER}
 #: Значения, которыми пользователь «очищает» ячейку.
 CLEAR_VALUES = {"-", "—", "clear", "none", "пусто"}
 #: Колонки, которые мастер заполнения не спрашивает (ID и SOURCE уже
 #: известны, TITLE введён только что, SCREEN спрашивается отдельно).
-WIZARD_SKIP_HEADERS = {"ID", "SOURCE", "TITLE"}
+WIZARD_SKIP_HEADERS = {ID_HEADER, SOURCE_HEADER, TITLE_HEADER}
 #: Служебная колонка со скриншотом: в мастере для неё ждём фото.
-SCREEN_HEADER_UPPER = "SCREEN"
+SCREEN_HEADER_UPPER = SCREEN_HEADER
 
 
 class NoteStates(StatesGroup):
@@ -172,6 +176,11 @@ def note_title(note: Note, headers: list[str]) -> str:
     """TITLE заметки для списков и карточки (или «ID xxx», если пусто)."""
     title = note.value(title_column_index(headers)).strip()
     return title or f"ID {note.note_id}"
+
+
+def source_key(source: str) -> str:
+    """Ключ SOURCE для сравнений без учёта регистра и краевых пробелов."""
+    return source.strip().lower()
 
 
 def status_from_slug(raw: str) -> str:

@@ -19,6 +19,7 @@ from handlers.notes_common import (
     note_title,
     render_or_send,
     repo_of,
+    source_key,
     status_from_slug,
     write_user_id,
 )
@@ -286,15 +287,8 @@ async def show_source_screen(
     shown = [note for note in notes if matches_status(headers, note.values, filtered)]
     note_ids = [note.note_id for note in shown]
     if state is not None:
-        count_by_source = {saved.strip().lower(): count for saved, count in counts}
-        count_by_source[source.strip().lower()] = len(notes)
-        await state.update_data(
-            source_list=sources,
-            source_counts=[
-                count_by_source.get(saved.strip().lower(), 0) for saved in sources
-            ],
-            # Номер из чата сохраняет соответствие с полным списком заметок.
-            source_note_ids=note_ids,
+        await _remember_source_screen(
+            state, sources, counts, source, len(notes), note_ids
         )
     text = _source_screen_text(source, shown, headers, status=filtered)
     if shown:
@@ -307,11 +301,30 @@ async def show_source_screen(
     )
 
 
+async def _remember_source_screen(
+    state: FSMContext,
+    sources: list[str],
+    counts: list[tuple[str, int]],
+    source: str,
+    note_count: int,
+    note_ids: list[str],
+) -> None:
+    """Сохраняет список источников, их счётчики и номера текущих заметок."""
+    count_by_source = {source_key(saved): count for saved, count in counts}
+    count_by_source[source_key(source)] = note_count
+    await state.update_data(
+        source_list=sources,
+        source_counts=[count_by_source.get(source_key(saved), 0) for saved in sources],
+        # Номер из чата сохраняет соответствие с полным списком заметок.
+        source_note_ids=note_ids,
+    )
+
+
 def _index_in(sources: list[str], source: str) -> int | None:
     """Номер источника в списке (без учёта регистра и пробелов)."""
-    wanted = source.strip().lower()
+    wanted = source_key(source)
     for index, saved in enumerate(sources):
-        if saved.strip().lower() == wanted:
+        if source_key(saved) == wanted:
             return index
     return None
 
@@ -518,9 +531,9 @@ async def cb_source_rename(callback: types.CallbackQuery, state: FSMContext) -> 
 
 def _source_note_count(source: str, counts: list[tuple[str, int]]) -> int:
     """Количество заметок источника в готовом списке (SOURCE без регистра)."""
-    wanted = source.strip().lower()
+    wanted = source_key(source)
     for saved, count in counts:
-        if saved.strip().lower() == wanted:
+        if source_key(saved) == wanted:
             return count
     return 0
 

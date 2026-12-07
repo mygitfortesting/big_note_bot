@@ -33,7 +33,7 @@ from config import (
     backup_ai_model,
     has_ai_key,
 )
-from handlers.notes_common import repo_of, write_user_id
+from handlers.notes_common import repo_of, source_key, write_user_id
 from services import buttons, keyboards
 from services.ai_parser import (
     DEFAULT_BACKUP2_MODELS,
@@ -53,7 +53,11 @@ from services.ai_parser import (
 )
 from services.callback import Cb, Cmd
 from services.sheets import (
+    COMMENT_HEADER,
     ID_HEADER,
+    SCREEN_HEADER,
+    SOURCE_HEADER,
+    TITLE_HEADER,
     NoteRepository,
     cell,
     headers_of,
@@ -95,18 +99,11 @@ def ai_client() -> Any:
     key = ai_api_key()
     if not key:
         raise RuntimeError("AI_API_KEY is not set.")
-    from openai import OpenAI
-
-    return OpenAI(
-        api_key=key,
-        base_url=ai_base_url(),
-        max_retries=0,
-        timeout=MODEL_TIMEOUT,
-    )
+    return _openai_client(key, ai_base_url())
 
 
-def _provider_client(api_key: str, base_url: str) -> Any:
-    """Синхронный клиент резервного провайдера (тот же контракт, что у основного)."""
+def _openai_client(api_key: str, base_url: str) -> Any:
+    """Создаёт синхронный OpenAI-совместимый клиент с общими настройками."""
     from openai import OpenAI
 
     return OpenAI(
@@ -115,6 +112,11 @@ def _provider_client(api_key: str, base_url: str) -> Any:
         max_retries=0,
         timeout=MODEL_TIMEOUT,
     )
+
+
+def _provider_client(api_key: str, base_url: str) -> Any:
+    """Синхронный клиент резервного провайдера (тот же контракт, что у основного)."""
+    return _openai_client(api_key, base_url)
 
 
 def backup_providers() -> tuple[AiProvider, ...]:
@@ -175,8 +177,9 @@ def ai_service() -> AiNoteParser:
 def _pick_source(source: str, known: list[str]) -> str:
     """Источник из ответа модели или ближайшее существующее имя (без регистра)."""
     wanted = (source or "").strip()
+    wanted_key = source_key(wanted)
     for name in known:
-        if wanted and name.strip().lower() == wanted.lower():
+        if wanted and source_key(name) == wanted_key:
             return name.strip()
     return wanted
 
@@ -250,10 +253,10 @@ def _has_content(draft: AiNoteDraft) -> bool:
 def preview_values(draft: AiNoteDraft) -> dict[str, str]:
     """Значения строк предпросмотра по именам колонок листа."""
     return {
-        "SOURCE": draft.source,
-        "TITLE": draft.title,
+        SOURCE_HEADER: draft.source,
+        TITLE_HEADER: draft.title,
         **draft.fields,
-        "SCREEN": "✅ screenshot attached" if draft.screen else "",
+        SCREEN_HEADER: "✅ screenshot attached" if draft.screen else "",
     }
 
 
@@ -267,12 +270,12 @@ def preview_headers(headers: list[str], draft: AiNoteDraft) -> list[str]:
     order = [
         header.strip()
         for header in headers
-        if header.strip().upper() not in {"ID", "COMMENT"}
+        if header.strip().upper() not in {ID_HEADER, COMMENT_HEADER}
     ]
     known = {name.upper() for name in order}
     extra = [name for name in draft.fields if name.upper() not in known]
     screen_at = next(
-        (index for index, name in enumerate(order) if name.upper() == "SCREEN"),
+        (index for index, name in enumerate(order) if name.upper() == SCREEN_HEADER),
         len(order),
     )
     return [*order[:screen_at], *extra, *order[screen_at:]]
@@ -308,7 +311,7 @@ async def show_draft(
             saved = data.get("ai_headers") or []
             headers = [str(name) for name in saved]
     if not headers:
-        headers = ["SOURCE", "TITLE", "SCREEN"]
+        headers = [SOURCE_HEADER, TITLE_HEADER, SCREEN_HEADER]
     await state.update_data(ai_headers=headers)
     await state.set_state(AiStates.wait_message)
     await state.update_data(draft=draft, mode="draft")
@@ -336,8 +339,8 @@ def _row_for_values(
         index = upper.get(name.strip().upper())
         if index is not None:
             row[index] = value
-    row[upper["SOURCE"]] = source
-    row[upper["TITLE"]] = title
+    row[upper[SOURCE_HEADER]] = source
+    row[upper[TITLE_HEADER]] = title
     return row
 
 
