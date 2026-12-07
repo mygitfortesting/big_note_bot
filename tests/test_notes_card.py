@@ -426,8 +426,9 @@ def test_search_by_title_opens_single_card(
     )
     use_repo(repo)
     search_message = message("flexitech", user_id=1)
+    state = FakeState()
 
-    asyncio.run(notes_handler.search_by_title(search_message))
+    asyncio.run(notes_handler.search_by_title(search_message, state))
 
     assert len(search_message.sent) == 1
     text = search_message.sent[-1]["text"].lower()
@@ -450,8 +451,9 @@ def test_search_by_title_lists_several_matches(
     )
     use_repo(repo)
     multi_message = message("yandex", user_id=1)
+    state = FakeState()
 
-    asyncio.run(notes_handler.search_by_title(multi_message))
+    asyncio.run(notes_handler.search_by_title(multi_message, state))
 
     sent = multi_message.sent[-1]
     assert all(
@@ -475,8 +477,9 @@ def test_search_by_title_nothing_found(
     repo, _ = repo_for([note_row("1", "Blog", "FlexiTech")])
     use_repo(repo)
     nothing_message = message("<script>", user_id=1)
+    state = FakeState()
 
-    asyncio.run(notes_handler.search_by_title(nothing_message))
+    asyncio.run(notes_handler.search_by_title(nothing_message, state))
 
     sent = nothing_message.sent[-1]
     text = sent["text"]
@@ -493,10 +496,51 @@ def test_search_ignores_commands(
     repo, _ = repo_for([note_row("1", "Blog", "FlexiTech")])
     use_repo(repo)
     command_message = message("/start", user_id=1)
+    state = FakeState()
 
-    asyncio.run(notes_handler.search_by_title(command_message))
+    asyncio.run(notes_handler.search_by_title(command_message, state))
 
     assert command_message.sent == []
+
+
+def test_source_note_number_opens_across_pages(use_repo: UseRepo) -> None:
+    """Номер из чата использует сквозной список всех заметок источника."""
+    repo, _ = repo_for(
+        [note_row(f"n{index}", "Blog", f"Note {index:02d}") for index in range(1, 49)]
+    )
+    use_repo(repo)
+    state = FakeState()
+    asyncio.run(sources_handler.cb_manage_sources(callback(Cb.MENU_SOURCES), state))
+    asyncio.run(sources_handler.cb_source_manage(callback(Cb.src_manage(0)), state))
+    asyncio.run(
+        sources_handler.cb_source_all_notes(callback(Cb.src_all_notes(0)), state)
+    )
+    asyncio.run(sources_handler.cb_source_page(callback(Cb.src_page(0, 1, "a")), state))
+
+    selected = message("41", user_id=1)
+    asyncio.run(notes_handler.search_by_title(selected, state))
+
+    assert "Note 41" in selected.sent[-1]["text"]
+
+
+@pytest.mark.parametrize("source_note_ids", [None, ["n1"]])
+def test_source_note_number_falls_back_to_title_search(
+    use_repo: UseRepo, source_note_ids: list[str] | None
+) -> None:
+    """Без списка или при номере за диапазоном остаётся поиск по TITLE."""
+    repo, _ = repo_for([note_row("n1", "Blog", "First"), note_row("n2", "Blog", "99")])
+    use_repo(repo)
+    state = FakeState()
+    if source_note_ids is not None:
+        state.data["source_note_ids"] = source_note_ids
+    selected = message("99", user_id=1)
+
+    asyncio.run(notes_handler.search_by_title(selected, state))
+
+    assert "99" in selected.sent[-1]["text"]
+    assert Cb.note_edit_menu("n2") in [
+        button.callback_data for button in flat(selected.sent[-1]["reply_markup"])
+    ]
 
 
 # --- Вспомогательные тесты текста ---

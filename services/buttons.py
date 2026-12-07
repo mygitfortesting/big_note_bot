@@ -168,6 +168,7 @@ NO_SOURCES = (
 )
 NO_NOTES = "📭 There are no notes in <b>{source}</b> yet."
 NOTES_PROMPT = "📂 <b>{source}</b> — {count} note(s):"
+SOURCE_NOTES_NUMBER_HINT = "💬 Send the number of a note in chat to open it."
 
 NOTE_DELETED = "🗑 Note deleted."
 NOTHING_FOUND = "🤷‍♂️ Nothing found for '{query}'. Try another name."

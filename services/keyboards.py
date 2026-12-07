@@ -361,16 +361,11 @@ def source_notes_back(
     total: int | None = None,
 ) -> InlineKeyboardMarkup:
     """
-    Полный список заметок источника: карточки пронумерованы, номера — кнопки.
-
-    Кнопки-номера ``start..end`` текущей страницы открывают карточку
-    конкретной заметки, ряд переключения страниц идёт сразу под номерами,
-    внизу — возврат на экран источника и главное меню.
+    Полный список заметок источника: пагинация, возврат к источнику и меню.
     """
     if total is None:
         total = len(note_ids)
-    rows = _note_number_rows(note_ids, source, page)
-    rows.extend(_page_rows(index, page, total, "a"))
+    rows = _page_rows(index, page, total, "a")
     rows.append([source_back_to_manage_button(index), to_main_row()])
     return _markup(rows)
 

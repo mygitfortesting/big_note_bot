@@ -343,6 +343,7 @@ def _notes_digest(repo: NoteRepository, notes: list[Note]) -> list[str]:
 
 async def _send_all_notes(
     event: types.Message | types.CallbackQuery,
+    state: FSMContext,
     repo: NoteRepository,
     index: int,
     source: str,
@@ -351,6 +352,8 @@ async def _send_all_notes(
 ) -> None:
     """Заметки источника с полным содержанием постранично (по 40 штук)."""
     notes = await asyncio.to_thread(repo.list_by_source, source)
+    note_ids = [note.note_id for note in notes]
+    await state.update_data(source_note_ids=note_ids)
     if not notes:
         await show_main_menu(
             event,
@@ -360,10 +363,12 @@ async def _send_all_notes(
         return
     page_notes, start, page = keyboards.page_slice(notes, page)
     cards = await asyncio.to_thread(_notes_digest, repo, page_notes)
-    text = notes_digest_text(source, len(notes), cards, start=start)
-    markup = keyboards.source_notes_back(
-        index, [note.note_id for note in notes], source, page, len(notes)
+    text = (
+        notes_digest_text(source, len(notes), cards, start=start)
+        + "\n\n"
+        + buttons.SOURCE_NOTES_NUMBER_HINT
     )
+    markup = keyboards.source_notes_back(index, note_ids, source, page, len(notes))
     await render_or_send(event, text, markup, edit=edit)
 
 
@@ -379,7 +384,7 @@ async def cb_source_all_notes(callback: types.CallbackQuery, state: FSMContext) 
     if repo is None:
         return
     try:
-        await _send_all_notes(callback, repo, index, source)
+        await _send_all_notes(callback, state, repo, index, source)
     except Exception as e:
         await send_error_message(callback, e)
 
@@ -400,7 +405,7 @@ async def cb_source_page(callback: types.CallbackQuery, state: FSMContext) -> No
         return
     try:
         if mode == "a":
-            await _send_all_notes(callback, repo, index, source, page, edit=True)
+            await _send_all_notes(callback, state, repo, index, source, page, edit=True)
         else:
             await show_source_screen(callback, state, repo, source, page, edit=True)
     except Exception as e:

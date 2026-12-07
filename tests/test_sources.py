@@ -167,7 +167,9 @@ def test_source_actions_show_all_notes(use_repo: UseRepo) -> None:
     text = sent["text"]
     # Компактная сводка: черта сразу под шапкой и без пустых строк.
     assert text.startswith("📂 <b>Blog</b> — 2 note(s):\n━━━━━━━━━━\n")
-    assert text.endswith("<b>COMMENT:</b> Note two") and "\n\n" not in text
+    digest, hint = text.rsplit("\n\n", maxsplit=1)
+    assert digest.endswith("<b>COMMENT:</b> Note two") and "\n\n" not in digest
+    assert hint == buttons.SOURCE_NOTES_NUMBER_HINT
     assert all(
         part in text
         for part in (
@@ -181,12 +183,10 @@ def test_source_actions_show_all_notes(use_repo: UseRepo) -> None:
     keyboard = flat(sent["reply_markup"])
     texts = [button.text for button in keyboard]
     datas = [button.callback_data for button in keyboard]
-    assert "1" in texts and "2" in texts
+    assert texts == [buttons.BACK, buttons.TO_MAIN]
     assert all(
         data in datas
         for data in (
-            Cb.note_view("1", "Blog"),
-            Cb.note_view("2", "Blog"),
             Cb.src_manage(0),
             Cb.TO_MAIN,
         )
@@ -491,20 +491,22 @@ def test_single_page_has_no_paging_row(use_repo: UseRepo) -> None:
 
 
 def test_show_all_notes_pages(use_repo: UseRepo) -> None:
-    """«📖 Show all notes» тоже постранично: на второй странице 41..48."""
+    """Полный список: подсказка, пагинация и возврат без кнопок заметок."""
     state, _ = _open_notes_page(use_repo, 48)
     all_callback = callback(Cb.src_all_notes(0))
     asyncio.run(sources_handler.cb_source_all_notes(all_callback, state))
 
     last_part = all_callback.message.sent[-1]
     texts, datas = _text_buttons(last_part["reply_markup"])
-    assert texts == [str(number) for number in range(1, 41)] + [
+    assert texts == [
         "41–48 ▶️",
         buttons.BACK,
         buttons.TO_MAIN,
     ]
+    assert buttons.SOURCE_NOTES_NUMBER_HINT in last_part["text"]
+    assert state.data["source_note_ids"] == [f"n{number}" for number in range(1, 49)]
 
-    next_callback = callback(datas[40])
+    next_callback = callback(datas[0])
     asyncio.run(sources_handler.cb_source_page(next_callback, state))
 
     second = next_callback.message.edited[-1]  # type: ignore[attr-defined]
@@ -512,8 +514,13 @@ def test_show_all_notes_pages(use_repo: UseRepo) -> None:
     assert "<b>41.</b>" in second["text"] and "<b>48.</b>" in second["text"]
     assert "<b>40.</b>" not in second["text"]
     texts, datas = _text_buttons(second["reply_markup"])
-    assert texts[0] == "41" and texts[-3] == "◀️ 1–40"
+    assert texts == ["◀️ 1–40", buttons.BACK, buttons.TO_MAIN]
     assert Cb.src_manage(0) in datas and Cb.TO_MAIN in datas
+    assert buttons.SOURCE_NOTES_NUMBER_HINT in second["text"]
+
+    back_callback = callback(datas[1])
+    asyncio.run(sources_handler.cb_source_manage(back_callback, state))
+    assert "Choose an action:" in back_callback.message.sent[-1]["text"]
 
 
 def test_sources_menu_delete_flow(use_repo: UseRepo) -> None:

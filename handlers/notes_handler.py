@@ -411,7 +411,7 @@ async def cb_note_delete(callback: types.CallbackQuery, state: FSMContext) -> No
 
 
 @card_router.message(StateFilter(None), F.text)
-async def search_by_title(message: types.Message) -> None:
+async def search_by_title(message: types.Message, state: FSMContext) -> None:
     """
     Текст вне диалога — поиск заметки по TITLE.
 
@@ -421,6 +421,15 @@ async def search_by_title(message: types.Message) -> None:
     query = (message.text or "").strip()
     if not query or query.startswith("/"):
         return  # команды обрабатываются своими хендлерами
+    data = await state.get_data()
+    note_ids = data.get("source_note_ids")
+    try:
+        number = int(query)
+    except ValueError:
+        number = 0
+    if note_ids and number >= 1 and number <= len(note_ids):
+        await show_note(message, note_ids[number - 1])
+        return
     repo = repo_of(message)
     if repo is None:
         return
