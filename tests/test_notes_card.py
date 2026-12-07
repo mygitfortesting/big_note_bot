@@ -364,8 +364,9 @@ def test_card_with_status_offers_clear_button() -> None:
         pytest.param(" in progress ", "in_progress", id="spaces"),
     ],
 )
-def test_card_status_row_single_row_with_check(status: str, checked_slug: str) -> None:
-    """Ряд статусов в один ряд; выбранный статус отмечен «✓»."""
+def test_card_status_row_single_row_with_heart(status: str, checked_slug: str) -> None:
+    """Ряд статусов в один ряд; выбранный статус отмечен 💚."""
+    assert buttons.STATUS_SELECTED_ICON == "💚"
     markup = keyboards.note_card("id1", "Blog", status=status)
     label_buttons = [
         button
@@ -388,8 +389,8 @@ def test_card_status_row_single_row_with_check(status: str, checked_slug: str) -
         if button.callback_data.endswith(f":{checked_slug}")
     ]
     assert len(checked_buttons) == 1
-    assert checked_buttons[0].text.endswith("✓")
-    assert sum(text.endswith("✓") for text in texts) == 1
+    assert checked_buttons[0].text.endswith(buttons.STATUS_SELECTED_ICON)
+    assert sum(text.endswith(buttons.STATUS_SELECTED_ICON) for text in texts) == 1
 
 
 @pytest.mark.parametrize(

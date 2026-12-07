@@ -284,8 +284,8 @@ def note_status_button(note_id: str, status: str, label: str) -> InlineKeyboardB
 def note_status_checked_button(
     note_id: str, status: str, label: str, checked: bool
 ) -> InlineKeyboardButton:
-    """Кнопка статуса с отметкой «✓» у выбранного статуса карточки."""
-    text = f"{label} ✓" if checked else label
+    """Кнопка статуса с отметкой у выбранного статуса карточки."""
+    text = f"{label} {buttons.STATUS_SELECTED_ICON}" if checked else label
     return _button(text, Cb.note_status(note_id, status))
 
 
@@ -488,7 +488,7 @@ def note_card(
     """Карточка заметки с действиями и доступной навигацией по источнику.
 
     Ряд статусов и «Clear status» показываются только при заполненном
-    ``status``: выбранный статус отмечен «✓», а сброс очищает ячейку.
+    ``status``: выбранный статус отмечен «💚», а сброс очищает ячейку.
     """
     back_button = note_source_back_button(note_id) if source else cancel_row()
     rows: list[list[InlineKeyboardButton]] = [
@@ -571,7 +571,7 @@ def _status_choices(note_id: str) -> list[InlineKeyboardButton]:
 
 
 def status_buttons_row(note_id: str, status: str) -> list[InlineKeyboardButton]:
-    """Ряд статусов карточки в один ряд с «✓» у выбранного статуса.
+    """Ряд статусов карточки в один ряд с меткой выбранного статуса.
 
     ``status`` — канонический статус заметки без учёта регистра и пробелов.
     """
