@@ -349,3 +349,95 @@ def test_wizard_photo_uses_next_then_saves_file_id(use_repo: UseRepo) -> None:
     assert state.state == NoteStates.wizard_step and state.data["step"] == 3
     assert state.data["columns"][state.data["step"]][1] == STATUS_HEADER
     assert "<b>STATUS</b>" in photo_message.sent[-1]["text"]
+
+
+# --- Шаг STATUS: кнопки статусов и «Empty» ---
+
+
+def _new_status_step(
+    use_repo: UseRepo,
+) -> tuple[FakeSheet, FakeState, str, Any]:
+    """Мастер на шаге STATUS; возвращает последний callback шага."""
+    repo, sheet = repo_for([note_row("1", "Blog", "a")])
+    use_repo(repo)
+    state = FakeState()
+    select_callback = callback(Cb.src_select("Blog"))
+    asyncio.run(wizard_handler.cb_select_source(select_callback, state))
+    title_message = message("Fresh", user_id=1)
+    asyncio.run(wizard_handler.got_note_title(title_message, state))
+    note_id = state.data["note_id"]
+    # DESCRIPTION → URL → SCREEN → STATUS (индекс 3).
+    last_callback = callback(Cb.wizard_next(note_id))
+    for _ in range(3):
+        last_callback = callback(Cb.wizard_next(note_id))
+        asyncio.run(wizard_handler.cb_wizard_next(last_callback, state))
+    assert state.data["columns"][state.data["step"]][1] == STATUS_HEADER
+    return sheet, state, note_id, last_callback
+
+
+def test_wizard_status_prompt_and_keyboard(use_repo: UseRepo) -> None:
+    """Шаг STATUS: кнопки статусов и «Empty» (оставить пустым), не Done."""
+    _, _, note_id, last_callback = _new_status_step(use_repo)
+    prompt = last_callback.message.sent[-1]
+    assert "<b>STATUS</b>" in prompt["text"]
+
+    keyboard = flat(prompt["reply_markup"])
+    texts = [button.text for button in keyboard]
+    datas = [button.callback_data for button in keyboard]
+    assert buttons.STATUS_PLAN_BUTTON in texts
+    assert buttons.STATUS_IN_PROGRESS_BUTTON in texts
+    assert buttons.STATUS_DONE_BUTTON in texts
+    assert buttons.STATUS_FAIL_BUTTON in texts
+    assert buttons.STATUS_EMPTY_BUTTON in texts
+    # «Empty» (оставить пустым) — отдельный callback, а не статус Done.
+    assert Cb.wizard_status_empty(note_id) in datas
+    assert Cb.wizard_status(note_id, "done") in datas
+    assert datas.count(Cb.wizard_status_empty(note_id)) == 1
+
+
+@pytest.mark.parametrize(
+    ("slug", "status"),
+    [
+        pytest.param("plan", "Plan", id="plan"),
+        pytest.param("in_progress", "In progress", id="progress"),
+        pytest.param("done", "Done", id="done"),
+        pytest.param("fail", "Fail", id="fail"),
+    ],
+)
+def test_wizard_status_button_writes_and_advances(
+    use_repo: UseRepo, slug: str, status: str
+) -> None:
+    """Кнопка статуса пишет значение в STATUS и ведёт к COMMENT."""
+    sheet, state, note_id, _ = _new_status_step(use_repo)
+
+    status_callback = callback(Cb.wizard_status(note_id, slug))
+    asyncio.run(wizard_handler.cb_wizard_status(status_callback, state))
+
+    row = next(row for row in rows_by_header(sheet) if row[ID_HEADER] == note_id)
+    assert row[STATUS_HEADER] == status
+    assert state.data["columns"][state.data["step"]][1] == COMMENT_HEADER
+    assert "<b>COMMENT</b>" in status_callback.message.sent[-1]["text"]
+
+
+def test_wizard_status_empty_keeps_cell_blank(use_repo: UseRepo) -> None:
+    """«Empty» оставляет STATUS пустым и продвигает мастер, не ставя Done."""
+    sheet, state, note_id, _ = _new_status_step(use_repo)
+
+    empty_callback = callback(Cb.wizard_status_empty(note_id))
+    asyncio.run(wizard_handler.cb_wizard_status_empty(empty_callback, state))
+
+    row = next(row for row in rows_by_header(sheet) if row[ID_HEADER] == note_id)
+    assert row[STATUS_HEADER] == ""
+    assert state.data["columns"][state.data["step"]][1] == COMMENT_HEADER
+
+
+def test_wizard_status_accepts_text(use_repo: UseRepo) -> None:
+    """Запасной путь: статус можно ввести текстом и завершить мастер."""
+    sheet, state, note_id, _ = _new_status_step(use_repo)
+
+    value_message = message("In progress", user_id=1)
+    asyncio.run(wizard_handler.wizard_got_text(value_message, state))
+
+    row = next(row for row in rows_by_header(sheet) if row[ID_HEADER] == note_id)
+    assert row[STATUS_HEADER] == "In progress"
+    assert state.data["columns"][state.data["step"]][1] == COMMENT_HEADER

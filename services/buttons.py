@@ -131,6 +131,15 @@ WIZARD_SCREEN_PROMPT = (
     "or press <b>⏭ Next</b>:"
 )
 
+#: Шаг мастера: колонка STATUS — кнопки статусов и «Empty» (оставить пустым).
+WIZARD_STATUS_PROMPT = (
+    "🗓 <b>{name}</b>\n\n"
+    "Field <b>STATUS</b> — pick a status, or send the value as text "
+    "(or <code>-</code> to skip it):"
+)
+#: Оставить STATUS пустым и перейти к следующей колонке (НЕ статус ✅ Done).
+STATUS_EMPTY_BUTTON = "Empty"
+
 #: Прислали текст там, где ждали фото для SCREEN.
 WIZARD_SCREEN_WRONG_TYPE = (
     "⚠️ Please send a photo, or press <b>⏭ Next</b> to skip <b>SCREEN</b>."
@@ -244,7 +253,8 @@ HELP_TEXT = (
     "<b>📝 Creating notes</b>\n"
     "<b>➕ Add note</b> — pick a source or create a new one, set <b>TITLE</b> "
     "and fill the columns step by step (<b>⏭ Next</b>, <b>✅ Done</b>, "
-    "<b>➕ Add another note</b>).\n"
+    "<b>➕ Add another note</b>). On the <b>STATUS</b> step pick 🗓 Plan, "
+    "⏳ In progress, ✅ Done, ❌ Fail or <b>Empty</b> to leave it blank.\n"
     f"<b>{AI_NOTE}</b> — send a screenshot, a link or forwarded text: "
     "the bot fills a draft, then <b>✅ Save</b>, change the source or edit "
     "the title. Possible duplicates are warned about but can still be saved.\n"

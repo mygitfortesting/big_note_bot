@@ -139,11 +139,12 @@ pytest tests -m "not integration" -q
 | `test_card_shows_filled_status_on_top` | Заполненный статус — первым блоком карточки (`значок <b>Status</b>`), затем TITLE; отдельной строки `STATUS:` нет. |
 | `test_card_hides_empty_status` | Пустой/сброшенный статус (`""`, `-`, `—`, `Empty`, пробелы) не выводится ни значком, ни строкой. |
 | `test_card_with_status_offers_clear_button` | Заполненный статус добавляет «Clear status» (`Cb.note_status_clear`). |
+| `test_card_status_row_single_row_with_check` | `parametrize`: заполненный статус (`Plan`/`In progress`/`Done`/`Fail`, включая пробелы) собирает ряд статусов **в один ряд** из четырёх кнопок с отметкой `✓` у выбранного статуса. |
 | `test_card_status_button_writes_status` | `parametrize`: кнопки `plan`/`in_progress`/`done`/`fail` пишут канонический статус в `STATUS` под `user_lock` и перерисовывают карточку (`Clear status` появляется). |
 | `test_clear_status_empties_cell` | «Clear status» очищает `STATUS`, статус исчезает из карточки, кнопка сброса пропадает. |
 | `test_note_context_editable_columns_exclude_id_and_screen` | Текстовая правка недоступна для ID и SCREEN. |
 | `test_note_context_reads_screen_file_id` | file_id скриншота читается из SCREEN. |
-| `test_note_card_buttons` | Основные действия карточки и кнопки статусов (Plan/In progress/Done/Fail); «✏️ Edit field» открывает меню колонок, «⬅️ Back» ведёт по `Cb.note_back(note_id)` (без источника — Cancel), без статуса «Clear status» нет. |
+| `test_note_card_buttons` | Основные действия карточки (Edit field, Delete, Photo) без блока статусов: заметка без статуса не показывает ни ряд статусов, ни «Clear status»; «✏️ Edit field» открывает меню колонок, «⬅️ Back» ведёт по `Cb.note_back(note_id)` (без источника — Cancel). |
 | `test_note_card_neighbor_buttons_only_show_available_directions` | Навигация по соседним заметкам показывается только в доступных направлениях; на краях списка нет перехода по кругу, для единственной заметки кнопок нет. |
 | `test_note_neighbor_navigation_uses_sorted_source_with_colon` | Предыдущая/следующая заметки выбираются по TITLE из актуального списка источника; имя источника с `:` не помещается в `callback_data`. |
 | `test_note_card_has_no_neighbor_navigation_without_siblings` | Для единственной заметки и заметки без SOURCE кнопки перехода не отображаются. |
@@ -208,6 +209,10 @@ pytest tests -m "not integration" -q
 | `test_wizard_another_note_same_source` | «➕ Add another note» снова просит TITLE того же источника. |
 | `test_wizard_buttons_work_after_fsm_reset` | Кнопки мастера работают с пустым FSM (рестарт сервера). |
 | `test_wizard_photo_uses_next_then_saves_file_id` | «⏭ Next» доводит до SCREEN, фото пишет file_id в SCREEN и переводит на шаг STATUS (индекс 3), затем COMMENT. |
+| `test_wizard_status_prompt_and_keyboard` | На шаге STATUS — кнопки `🗓 Plan`, `⏳ In progress`, `✅ Done`, `❌ Fail` и отдельная `Empty` (`Cb.wizard_status_empty`, не статус Done). |
+| `test_wizard_status_button_writes_and_advances` | `parametrize`: кнопка статуса пишет канонический статус в `STATUS` и переводит к COMMENT. |
+| `test_wizard_status_empty_keeps_cell_blank` | «Empty» оставляет `STATUS` пустым (а не `Done`) и продвигает мастер к COMMENT. |
+| `test_wizard_status_accepts_text` | Запасной вариант: статус можно ввести текстом, мастер продолжается. |
 
 ---
 

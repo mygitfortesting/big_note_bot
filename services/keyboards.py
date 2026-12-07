@@ -12,6 +12,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from services import buttons
 from services.callback import Cb
+from services.sheets import normalize_status
 
 #: Сколько кнопок показывать в одном списке (Telegram: до 100, но листать
 #: такое количество неудобно, поэтому длинные списки режутся).
@@ -275,6 +276,14 @@ def note_status_button(note_id: str, status: str, label: str) -> InlineKeyboardB
     return _button(label, Cb.note_status(note_id, status))
 
 
+def note_status_checked_button(
+    note_id: str, status: str, label: str, checked: bool
+) -> InlineKeyboardButton:
+    """Кнопка статуса с отметкой «✓» у выбранного статуса карточки."""
+    text = f"{label} ✓" if checked else label
+    return _button(text, Cb.note_status(note_id, status))
+
+
 def note_status_clear_button(note_id: str) -> InlineKeyboardButton:
     """Очистить статус заметки."""
     return _button(buttons.CLEAR_STATUS, Cb.note_status_clear(note_id))
@@ -469,27 +478,23 @@ def note_card(
     next_note_id: str | None = None,
     status: str = "",
 ) -> InlineKeyboardMarkup:
-    """Карточка заметки с действиями и доступной навигацией по источнику."""
+    """Карточка заметки с действиями и доступной навигацией по источнику.
+
+    Ряд статусов и «Clear status» показываются только при заполненном
+    ``status``: выбранный статус отмечен «✓», а сброс очищает ячейку.
+    """
     back_button = note_source_back_button(note_id) if source else cancel_row()
     rows: list[list[InlineKeyboardButton]] = [
         [note_edit_menu_button(note_id), note_delete_ask_button(note_id)],
         [note_photo_button(note_id)],
     ]
-    rows.extend(
-        _rows(
-            [
-                note_status_button(note_id, "plan", buttons.STATUS_PLAN_BUTTON),
-                note_status_button(
-                    note_id, "in_progress", buttons.STATUS_IN_PROGRESS_BUTTON
-                ),
-                note_status_button(note_id, "done", buttons.STATUS_DONE_BUTTON),
-                note_status_button(note_id, "fail", buttons.STATUS_FAIL_BUTTON),
-            ],
-            2,
-        )
-    )
     if status:
-        rows.append([note_status_clear_button(note_id)])
+        rows.extend(
+            [
+                status_buttons_row(note_id, status),
+                [note_status_clear_button(note_id)],
+            ]
+        )
     navigation = []
     if prev_note_id:
         navigation.append(note_prev_button(note_id))
@@ -528,6 +533,58 @@ def photo_cancel(note_id: str, source: str) -> InlineKeyboardMarkup:
 
 
 # --- Мастер заполнения ---
+
+
+def _status_choices(note_id: str) -> list[InlineKeyboardButton]:
+    """Кнопки четырёх статусов мастера (``wiz_status:<note_id>:<slug>``)."""
+    return [
+        _button(buttons.STATUS_PLAN_BUTTON, Cb.wizard_status(note_id, "plan")),
+        _button(
+            buttons.STATUS_IN_PROGRESS_BUTTON,
+            Cb.wizard_status(note_id, "in_progress"),
+        ),
+        _button(buttons.STATUS_DONE_BUTTON, Cb.wizard_status(note_id, "done")),
+        _button(buttons.STATUS_FAIL_BUTTON, Cb.wizard_status(note_id, "fail")),
+    ]
+
+
+def status_buttons_row(note_id: str, status: str) -> list[InlineKeyboardButton]:
+    """Ряд статусов карточки в один ряд с «✓» у выбранного статуса.
+
+    ``status`` — канонический статус заметки (``Plan``, ``In progress``,
+    ``Done``, ``Fail``) без учёта регистра и пробелов.
+    """
+    wanted = normalize_status(status)
+    choices = (
+        ("plan", buttons.STATUS_PLAN, buttons.STATUS_PLAN_BUTTON),
+        ("in_progress", buttons.STATUS_IN_PROGRESS, buttons.STATUS_IN_PROGRESS_BUTTON),
+        ("done", buttons.STATUS_DONE, buttons.STATUS_DONE_BUTTON),
+        ("fail", buttons.STATUS_FAIL, buttons.STATUS_FAIL_BUTTON),
+    )
+    return [
+        note_status_checked_button(note_id, slug, label, canonical == wanted)
+        for slug, canonical, label in choices
+    ]
+
+
+def note_wizard_status(note_id: str) -> InlineKeyboardMarkup:
+    """Шаг STATUS мастера: статусы, «Empty» (оставить пустым), Next, Done.
+
+    «Empty» — не статус ``✅ Done``: он оставляет ячейку пустой и сразу
+    переходит к следующей колонке. Текст значения по-прежнему можно
+    прислать в чат (или ``-``), поэтому «⏭ Next» остаётся запасным вариантом.
+    """
+    statuses = _status_choices(note_id)
+    empty = _button(buttons.STATUS_EMPTY_BUTTON, Cb.wizard_status_empty(note_id))
+    return _markup(
+        [
+            statuses[:2] + [empty],
+            statuses[2:],
+            [wizard_next_button(note_id), wizard_done_button(note_id)],
+            [wizard_another_button(note_id)],
+            [to_main_row()],
+        ]
+    )
 
 
 def note_wizard_step(note_id: str) -> InlineKeyboardMarkup:
@@ -659,7 +716,9 @@ __all__ = [
     "note_photo_button",
     "note_source_back_button",
     "note_view_back_button",
+    "note_wizard_status",
     "note_wizard_step",
+    "status_buttons_row",
     "photo_cancel",
     "search_not_found",
     "search_results",

@@ -135,21 +135,17 @@ def test_note_card_buttons() -> None:
     texts = [button.text for button in keyboard]
     datas = [button.callback_data for button in keyboard]
 
+    # Статус пустой: ни ряда статусов, ни «Clear status» в карточке нет.
     assert texts == [
         buttons.EDIT_FIELD,
         buttons.DELETE_NOTE,
         buttons.PHOTO,
-        buttons.STATUS_PLAN_BUTTON,
-        buttons.STATUS_IN_PROGRESS_BUTTON,
-        buttons.STATUS_DONE_BUTTON,
-        buttons.STATUS_FAIL_BUTTON,
         buttons.BACK,
         buttons.TO_MAIN,
     ]
-    # Статус пустой: сбрасывать нечего, кнопки «Clear status» нет.
     assert buttons.CLEAR_STATUS not in texts
-    assert Cb.note_status("id1", "plan") in datas
-    assert Cb.note_status("id1", "in_progress") in datas
+    assert not [data for data in datas if data.startswith(f"{Cb.NOTE_STATUS}:")]
+    assert Cb.note_status_clear("id1") not in datas
     assert not any(
         label in texts
         for label in (
@@ -312,6 +308,40 @@ def test_card_with_status_offers_clear_button() -> None:
 
     assert texts.count(buttons.CLEAR_STATUS) == 1
     assert Cb.note_status_clear("id1") in datas
+
+
+@pytest.mark.parametrize(
+    ("status", "checked"),
+    [
+        pytest.param("Plan", buttons.STATUS_PLAN_BUTTON, id="plan"),
+        pytest.param("In progress", buttons.STATUS_IN_PROGRESS_BUTTON, id="progress"),
+        pytest.param("Done", buttons.STATUS_DONE_BUTTON, id="done"),
+        pytest.param("Fail", buttons.STATUS_FAIL_BUTTON, id="fail"),
+        pytest.param(" in progress ", buttons.STATUS_IN_PROGRESS_BUTTON, id="spaces"),
+    ],
+)
+def test_card_status_row_single_row_with_check(status: str, checked: str) -> None:
+    """Ряд статусов в один ряд; выбранный статус отмечен «✓»."""
+    markup = keyboards.note_card("id1", "Blog", status=status)
+    label_buttons = [
+        button
+        for button in flat(markup)
+        if button.callback_data.startswith(f"{Cb.NOTE_STATUS}:")
+    ]
+
+    assert len(label_buttons) == 4
+    # Ровно один ряд с четырьмя статусами.
+    rows = [
+        row
+        for row in markup.inline_keyboard
+        if any(b.callback_data.startswith(f"{Cb.NOTE_STATUS}:") for b in row)
+    ]
+    assert len(rows) == 1 and len(rows[0]) == 4
+    texts = [button.text for button in label_buttons]
+    assert f"{checked} ✓" in texts
+    assert texts.count(f"{checked} ✓") == 1
+    others = [text for text in texts if text.endswith("✓")]
+    assert others == [f"{checked} ✓"]
 
 
 @pytest.mark.parametrize(

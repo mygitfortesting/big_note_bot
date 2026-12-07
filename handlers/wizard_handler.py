@@ -27,11 +27,17 @@ from handlers.notes_common import (
     open_main_menu,
     repo_of,
     row_of,
+    status_from_slug,
     write_user_id,
 )
 from services import buttons, keyboards
 from services.callback import Cb, Cmd
-from services.sheets import NoteRepository, title_column_index
+from services.sheets import (
+    STATUS_HEADER,
+    STATUS_VALUES,
+    NoteRepository,
+    title_column_index,
+)
 from services.telegram_io import (
     ack_callback,
     send_error_message,
@@ -235,11 +241,15 @@ async def _ask_wizard_column(
     name = _wizard_note_title(title)
     if header.strip().upper() == SCREEN_HEADER_UPPER:
         text = buttons.WIZARD_SCREEN_PROMPT.format(name=name)
+        markup = keyboards.note_wizard_step(note_id)
+    elif header.strip().upper() == STATUS_HEADER:
+        # Шаг STATUS: кнопки статусов и «Empty» (оставить пустым).
+        text = buttons.WIZARD_STATUS_PROMPT.format(name=name)
+        markup = keyboards.note_wizard_status(note_id)
     else:
         text = buttons.WIZARD_FIELD_PROMPT.format(name=name, field=escape_html(header))
-    await show_main_menu(
-        event, with_min_width(text), keyboards.note_wizard_step(note_id)
-    )
+        markup = keyboards.note_wizard_step(note_id)
+    await show_main_menu(event, with_min_width(text), markup)
 
 
 def _wizard_note_title(title: str) -> str:
@@ -403,6 +413,75 @@ async def cb_wizard_next(callback: types.CallbackQuery, state: FSMContext) -> No
         await _restore_wizard(callback, state, note_id)
         return
     await _advance_wizard(callback, state, note_id, title, columns, step)
+
+
+@wizard_router.callback_query(F.data.startswith(f"{Cb.WIZARD_STATUS}:"))
+async def cb_wizard_status(callback: types.CallbackQuery, state: FSMContext) -> None:
+    """Шаг STATUS: выбран статус — пишем его в STATUS и идём дальше."""
+    await ack_callback(callback)
+    parsed = Cb.parse_wizard_status(callback.data or "")
+    if parsed is None:
+        return
+    note_id, raw = parsed
+    status = status_from_slug(raw)
+    if status not in STATUS_VALUES:
+        return
+    await _save_wizard_status(callback, state, status)
+
+
+@wizard_router.callback_query(F.data.startswith(f"{Cb.WIZARD_STATUS_EMPTY}:"))
+async def cb_wizard_status_empty(
+    callback: types.CallbackQuery, state: FSMContext
+) -> None:
+    """«Empty»: оставляет STATUS пустым (не ✅ Done) и продвигает мастер."""
+    await ack_callback(callback)
+    await _save_wizard_status(callback, state, "")
+
+
+async def _save_wizard_status(
+    callback: types.CallbackQuery, state: FSMContext, status: str
+) -> None:
+    """Пишет статус (или пусто) в текущую колонку STATUS и продолжает мастер.
+
+    Если шаг STATUS уже не текущий (старое сообщение или потерянный FSM),
+    кнопка ничего не меняет: карточка заметки остаётся источником правды.
+    """
+    note_id, source, title, columns, step = await _wizard_data(state)
+    fresh_id = ""
+    if not note_id:
+        # FSMContext пуст: note_id есть в callback_data — откроем карточку.
+        parsed = Cb.parse_wizard_status(callback.data or "")
+        if parsed is not None:
+            fresh_id = parsed[0]
+        else:
+            fresh_id = (
+                Cb.parse_wizard_note_id(callback.data or "", Cb.WIZARD_STATUS_EMPTY)
+                or ""
+            )
+    target_id = note_id or fresh_id
+    if not target_id:
+        await open_main_menu(callback)
+        return
+    if step >= len(columns):
+        await _show_card(callback, target_id)
+        return
+    if columns[step][1].strip().upper() != STATUS_HEADER:
+        await _show_card(callback, target_id)
+        return
+    col_index = columns[step][0]
+    repo = repo_of(callback)
+    if repo is None:
+        return
+    user_id = write_user_id(callback, repo)
+    async with user_lock(user_id):
+        try:
+            await asyncio.to_thread(
+                _write_or_recreate, repo, target_id, source, title, col_index, status
+            )
+        except Exception as e:
+            await send_error_message(callback, e)
+            return
+    await _advance_wizard(callback, state, target_id, title, columns, step)
 
 
 async def _restore_wizard(

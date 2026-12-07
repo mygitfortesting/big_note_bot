@@ -75,6 +75,10 @@ class Cb:
     WIZARD_DONE = "wiz_done"
     #: «➕ Add another note» — ещё одна заметка (``wiz_another:<note_id>``).
     WIZARD_ANOTHER = "wiz_another"
+    #: Статус на шаге STATUS (``wiz_status:<note_id>:<status>``).
+    WIZARD_STATUS = "wiz_status"
+    #: «Empty» — оставить STATUS пустым (``wiz_status_empty:<note_id>``).
+    WIZARD_STATUS_EMPTY = "wiz_status_empty"
 
     # --- ✨ AI Note: черновик из текста/ссылки/фото ---
     #: «✨ AI Note» — вход в сценарий (ждём текст, ссылку или фото).
@@ -350,6 +354,24 @@ class Cb:
     def wizard_another(cls, note_id: str) -> str:
         """«➕ Add another note» — ещё заметка в источник заметки ``note_id``."""
         return cls._join(cls.WIZARD_ANOTHER, note_id)
+
+    @classmethod
+    def wizard_status(cls, note_id: str, status: str) -> str:
+        """Шаг STATUS мастера: выбрать статус (короткое имя) для ``note_id``."""
+        return cls._join(cls.WIZARD_STATUS, note_id, status)
+
+    @classmethod
+    def wizard_status_empty(cls, note_id: str) -> str:
+        """Шаг STATUS мастера: «Empty» — оставить статус пустым."""
+        return cls._join(cls.WIZARD_STATUS_EMPTY, note_id)
+
+    @classmethod
+    def parse_wizard_status(cls, data: str) -> tuple[str, str] | None:
+        """(note_id, статус) из ``wiz_status:<note_id>:<status>``."""
+        parts = cls._split(data, cls.WIZARD_STATUS, 1)
+        if not parts or not parts[0] or len(parts) < 2 or not parts[1]:
+            return None
+        return parts[0], parts[1]
 
     @classmethod
     def parse_wizard_note_id(cls, data: str, prefix: str) -> str | None:
