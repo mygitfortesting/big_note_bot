@@ -55,6 +55,7 @@ from services.sheets import (
     STATUS_VALUES,
     Note,
     NoteRepository,
+    normalize_status,
     screen_column_index,
     source_column_index,
     status_column_index,
@@ -288,6 +289,7 @@ async def cb_edit_cell(callback: types.CallbackQuery, state: FSMContext) -> None
     if field.strip().upper() in NON_EDITABLE_HEADERS:
         await alert(callback, buttons.COLUMN_READ_ONLY)
         return
+    is_status = field.strip().upper() == STATUS_HEADER
     await state.set_state(NoteStates.wait_value)
     await state.update_data(note_id=note_id, col_index=col_index)
     if _is_source_field(field):
@@ -299,11 +301,14 @@ async def cb_edit_cell(callback: types.CallbackQuery, state: FSMContext) -> None
             field=escape_html(field),
             current=_current_text(ctx.current_value(col_index)),
         )
-    await show_main_menu(
-        callback,
-        prompt,
-        keyboards.photo_cancel(note_id, ctx.source),
-    )
+    if is_status:
+        # Статусы выбираются кнопками; текст по-прежнему можно прислать в чат.
+        markup = keyboards.note_status_pick(
+            note_id, normalize_status(ctx.current_value(col_index))
+        )
+    else:
+        markup = keyboards.photo_cancel(note_id, ctx.source)
+    await show_main_menu(callback, prompt, markup)
 
 
 async def _edited_field(repo: NoteRepository, col_index: int) -> str:
@@ -528,9 +533,13 @@ async def _set_note_status(
 
 
 @card_router.callback_query(F.data.startswith(f"{Cb.NOTE_STATUS}:"))
-async def cb_note_status(callback: types.CallbackQuery) -> None:
-    """Кнопка статуса в карточке устанавливает выбранное значение."""
+async def cb_note_status(
+    callback: types.CallbackQuery, state: FSMContext | None = None
+) -> None:
+    """Кнопка статуса устанавливает выбранное значение и сбрасывает ввод."""
     await ack_callback(callback)
+    if state is not None:
+        await state.clear()
     parsed = Cb.parse_note_status(callback.data or "")
     if parsed is None:
         return
@@ -542,9 +551,13 @@ async def cb_note_status(callback: types.CallbackQuery) -> None:
 
 
 @card_router.callback_query(F.data.startswith(f"{Cb.NOTE_STATUS_CLEAR}:"))
-async def cb_note_status_clear(callback: types.CallbackQuery) -> None:
+async def cb_note_status_clear(
+    callback: types.CallbackQuery, state: FSMContext | None = None
+) -> None:
     """«Clear status»: очищает колонку STATUS и перерисовывает карточку."""
     await ack_callback(callback)
+    if state is not None:
+        await state.clear()
     ref = Cb.parse_note(callback.data or "", Cb.NOTE_STATUS_CLEAR)
     if ref is None:
         return

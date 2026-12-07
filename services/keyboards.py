@@ -539,6 +539,21 @@ def photo_cancel(note_id: str, source: str) -> InlineKeyboardMarkup:
     return _markup([[note_view_back_button(note_id, source)]])
 
 
+def note_status_pick(note_id: str, status: str) -> InlineKeyboardMarkup:
+    """Экран правки STATUS: кнопки статусов, «Clear status» и «⬅️ Back».
+
+    Кнопки работают тем же ``note_status``-callback, что и в карточке:
+    значение пишется сразу, текстом в чат ввести по-прежнему можно.
+    """
+    return _markup(
+        [
+            status_buttons_row(note_id, status),
+            [note_status_clear_button(note_id)],
+            [note_source_back_button(note_id)],
+        ]
+    )
+
+
 # --- Мастер заполнения ---
 
 
@@ -721,6 +736,7 @@ __all__ = [
     "note_edit_menu_button",
     "note_photo_button",
     "note_source_back_button",
+    "note_status_pick",
     "note_view_back_button",
     "note_wizard_status",
     "note_wizard_step",
