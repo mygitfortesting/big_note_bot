@@ -504,7 +504,7 @@ def test_search_ignores_commands(
 
 
 def test_source_note_number_opens_across_pages(use_repo: UseRepo) -> None:
-    """Номер из чата использует сквозной список всех заметок источника."""
+    """Номер из чата использует полный список всех заметок источника."""
     repo, _ = repo_for(
         [note_row(f"n{index}", "Blog", f"Note {index:02d}") for index in range(1, 49)]
     )

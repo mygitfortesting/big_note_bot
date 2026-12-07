@@ -196,22 +196,23 @@ pytest tests -m "not integration" -q
 | Тест | Проверяемое правило |
 | --- | --- |
 | `test_new_source_is_added_as_blank_source` | Источник сохраняется сразу болванкой без ID и TITLE. |
-| `test_sources_menu_numbers_and_opens_actions` | «🗂 Sources» нумерует источники и открывает единый экран источника (заметки номерами + действия). |
+| `test_sources_menu_numbers_and_opens_actions` | «🗂 Sources» нумерует источники и открывает единый экран источника (все заметки номерами в тексте + действия). |
 | `test_source_actions_legacy_show_notes` | Старый callback «📂 Show notes» ведёт к списку заметок. |
 | `test_empty_source_manage_screen` | Экран источника без заметок: заголовок и действия с подписями. |
 | `test_source_actions_show_all_notes` | «📖 Show all notes» выводит полные карточки источника и подсказку `SOURCE_NOTES_NUMBER_HINT`; на клавиатуре только `⬅️ Back` и `🏠 Main menu` (кнопок-номеров нет). |
-| `test_notes_list_is_numbered_with_code_names` | Legacy `src_notes:<source>` открывает тот же единый экран: кнопки-номера и полный набор действий (`Show all notes`, `Add note`, `Edit source`, `Delete source`). |
-| `test_source_with_colon_opens_notes_from_buttons` | Источник `Resepies: Breakfast`: номер из «🗂 Sources» открывает его заметки, кнопка-номер ведёт в карточку с именем источника в callback_data, а `Cb.note_back(note_id)` возвращает в тот же источник без обрезки имени. |
+| `test_notes_list_is_numbered_with_code_names` | Legacy `src_notes:<source>` открывает тот же единый экран: заметки в тексте номерами, нет `Cb.note_view`, полный набор действий (`Show all notes`, `Add note`, `Edit source`, `Delete source`). |
+| `test_source_with_colon_opens_notes_from_buttons` | Источник `Resepies: Breakfast`: номер из «🗂 Sources» открывает его заметки (номера в тексте, `source_note_ids` в FSM, без кнопок-номеров), а `Cb.note_back(note_id)` возвращает в тот же источник без обрезки имени. |
 | `test_notes_list_edit_source_button_starts_rename` | «✏️ Edit source» с единого экрана запускает переименование. |
 | `test_source_actions_add_note_skips_source_choice` | «➕ Add note» пропускает выбор источника и сразу просит TITLE. |
 
-### Постраничный список заметок (`PAGE_SIZE = 40`)
+### Экран источника и «📖 Show all notes» — все заметки целиком
 
 | Тест | Проверяемое правило |
 | --- | --- |
-| `test_source_screen_pages_48_notes` | 48 заметок: первая страница `1..40`, кнопка «41–48 ▶️», переход перерисовывает сообщение (`edit_text`, без новых), вторая страница `41..48` с «◀️ 1–40» и обратно. |
-| `test_single_page_has_no_paging_row` | Ровно 40 заметок — одна страница, ряда переключения нет. |
-| `test_show_all_notes_pages` | «📖 Show all notes» постранично: на обеих страницах только пагинация и возвраты (без кнопок-номеров, `Cb.note_view` отсутствует), подсказка о вводе номера в тексте, `source_note_ids` хранит все 48 ID, вторая страница — карточки 41..48. |
+| `test_source_screen_shows_all_48_notes` | 48 заметок без обрезки до `PAGE_SIZE`: на экране источника есть «1.» и «48.», внизу `SOURCE_NOTES_NUMBER_HINT`, на клавиатуре только действия и навигация (`Cb.note_view` и `Cb.src_page` отсутствуют), `source_note_ids` хранит все 48 ID, номер «41» из чата открывает нужную заметку. |
+| `test_single_page_has_no_paging` | Любой источник (1, 40, 41 заметка; имя с `:`) — нет кнопок-номеров и пагинации «▶️/◀️», подсказка в тексте, все заметки видны. |
+| `test_show_all_notes_has_all_48_without_numbers` | «📖 Show all notes» выводит карточки `1..48` сразу, без кнопок-номеров и пагинации (только `⬅️ Back` и `🏠 Main menu`), подсказка в конце, номер «48» из чата открывает карточку. |
+| `test_source_page_callback_redraws_whole_list` | Устаревшие кнопки `src_page` (`mode=a/m`) перерисовывают экран всеми заметками (48): новых `src_page` и `note_view` не появляется, меню на месте. |
 
 
 ### Восстановление списка источников и индексы

@@ -28,6 +28,7 @@ Telegram-бот заметок: `Python 3.13`, `aiogram 3.x`, `gspread`, `openai
 - В `SCREEN` хранится только `file_id` фото; карточка показывает лишь заполненные поля (без пустых, `-`, `—`, `ID`, `SCREEN`).
 - Удаление заметки — через подтверждение (`Cb.NOTE_DEL_ASK` ➔ `Cb.NOTE_DEL`).
 - Экран источника один (`keyboards.source_actions`: `📖 Show all notes`, `➕ Add note`, `✏️ Edit source`, `🗑 Delete source`); его открывают номер в «🗂 Sources», `⬅️ Back` из карточки и переименование. Список источников берётся из таблицы, а не только из FSM (`source_list` дописывается при показе).
+- Все заметки источника выводятся в тексте целиком (`show_source_screen`, «📖 Show all notes») номерами `1..N` — без обрезки до `PAGE_SIZE`, кнопок-номеров и пагинации; внизу подсказка `source_note_ids` (`buttons.SOURCE_NOTES_NUMBER_HINT`), а полный список ID лежит в `FSMContext.source_note_ids` и открывает заметку по номеру из чата. Длинный текст режется `send_parts`/`split_messages`.
 - Кэш: любая запись через бота его инвалидирует; ручные правки видны только после `🔄 Sync` / `/refresh` (`invalidate_cache` + прогрев).
 
 ## 4. ✨ AI Note

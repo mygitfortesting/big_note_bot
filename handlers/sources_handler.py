@@ -234,7 +234,6 @@ async def show_source_screen(
     state: FSMContext | None,
     repo: NoteRepository,
     source: str,
-    page: int = 0,
     edit: bool = False,
 ) -> None:
     """
@@ -245,8 +244,9 @@ async def show_source_screen(
     Актуальный список источников перечитывается здесь: FSM может быть пустым
     после рестарта или поиска, а в callback_data едет только номер.
 
-    Список заметок листается страницами по ``keyboards.PAGE_SIZE``: в тексте
-    и на кнопках — сквозные номера текущей страницы (41..48 на второй).
+    Заметки выводятся целиком (без обрезки до ``PAGE_SIZE``): длинный текст
+    режется на части ``send_parts`` по лимиту Telegram. Внизу — подсказка,
+    что заметку можно открыть номером из чата.
     ``edit`` перерисовывает текущее сообщение вместо отправки нового.
     """
     try:
@@ -262,16 +262,18 @@ async def show_source_screen(
     if index is None:
         await show_main_menu(event, buttons.SOURCE_LOST, keyboards.back_to_main())
         return
-    page_notes, start, page = keyboards.page_slice(notes, page)
     note_ids = [note.note_id for note in notes]
     if state is not None:
         # Тот же список номеров, что и на «📖 Show all notes»: номер в чате
         # открывает заметку и после возврата на экран источника.
         await state.update_data(source_note_ids=note_ids)
+    text = _source_screen_text(source, notes, headers)
+    if notes:
+        text = text + "\n\n" + buttons.SOURCE_NOTES_NUMBER_HINT
     await render_or_send(
         event,
-        _source_screen_text(source, page_notes, headers, start),
-        keyboards.source_actions(index, note_ids, source, page, len(notes)),
+        text,
+        keyboards.source_actions(index, note_ids, source),
         edit=edit,
     )
 
@@ -285,19 +287,17 @@ def _index_in(sources: list[str], source: str) -> int | None:
     return None
 
 
-def _source_screen_text(
-    source: str, notes: list[Note], headers: list[str], start: int = 1
-) -> str:
-    """Заголовок источника, нумерованный список заметок и «Choose an action».
+def _source_screen_text(source: str, notes: list[Note], headers: list[str]) -> str:
+    """Заголовок источника и нумерованный список всех его заметок.
 
-    ``start`` — сквозной номер первой заметки страницы (на второй странице
-    список начинается с 41), поэтому нумерация совпадает с кнопками.
+    Нумерация сквозная (1..N) и совпадает с порядком ``source_note_ids``,
+    поэтому номер из чата открывает именно ту заметку.
     """
     head = buttons.SOURCE_MANAGE_PROMPT.format(source=escape_html(source))
     if not notes:
         return with_min_width(head)
-    lines = _numbered_lines([note_title(note, headers) for note in notes], start=start)
-    return with_min_width(head + "\n" + "\n".join(lines))
+    lines = _numbered_lines([note_title(note, headers) for note in notes])
+    return head + "\n" + "\n".join(lines)
 
 
 @sources_router.callback_query(F.data.startswith(f"{Cb.SRC_MANAGE}:"))
@@ -344,10 +344,13 @@ async def _send_all_notes(
     repo: NoteRepository,
     index: int,
     source: str,
-    page: int = 0,
     edit: bool = False,
 ) -> None:
-    """Заметки источника с полным содержанием постранично (по 40 штук)."""
+    """Заметки источника с полным содержанием — все сразу, без обрезки.
+
+    Длинный текст безопасно режется на части по лимиту Telegram (``send_parts``
+    внутри ``render_or_send``): кнопки возврата — только на последней части.
+    """
     notes = await asyncio.to_thread(repo.list_by_source, source)
     note_ids = [note.note_id for note in notes]
     await state.update_data(source_note_ids=note_ids)
@@ -358,14 +361,13 @@ async def _send_all_notes(
             keyboards.source_notes_back(index),
         )
         return
-    page_notes, start, page = keyboards.page_slice(notes, page)
-    cards = await asyncio.to_thread(_notes_digest, repo, page_notes)
+    cards = await asyncio.to_thread(_notes_digest, repo, notes)
     text = (
-        notes_digest_text(source, len(notes), cards, start=start)
+        notes_digest_text(source, len(notes), cards)
         + "\n\n"
         + buttons.SOURCE_NOTES_NUMBER_HINT
     )
-    markup = keyboards.source_notes_back(index, note_ids, source, page, len(notes))
+    markup = keyboards.source_notes_back(index, note_ids, source)
     await render_or_send(event, text, markup, edit=edit)
 
 
@@ -388,12 +390,16 @@ async def cb_source_all_notes(callback: types.CallbackQuery, state: FSMContext) 
 
 @sources_router.callback_query(F.data.startswith(f"{Cb.SRC_PAGE}:"))
 async def cb_source_page(callback: types.CallbackQuery, state: FSMContext) -> None:
-    """«◀️ 1–40» / «41–48 ▶️»: соседняя страница того же экрана источника."""
+    """Совместимость: старые сообщения с «◀️ 1–40» / «41–48 ▶️».
+
+    Экран теперь показывает все заметки сразу, поэтому кнопка просто
+    перерисовывает тот же экран целиком (режим выбирает, какой именно).
+    """
     await ack_callback(callback)
     parsed = Cb.parse_source_page(callback.data or "", Cb.SRC_PAGE)
     if parsed is None:
         return
-    index, page, mode = parsed
+    index, _, mode = parsed
     repo = repo_of(callback)
     if repo is None:
         return
@@ -402,9 +408,9 @@ async def cb_source_page(callback: types.CallbackQuery, state: FSMContext) -> No
         return
     try:
         if mode == "a":
-            await _send_all_notes(callback, state, repo, index, source, page, edit=True)
+            await _send_all_notes(callback, state, repo, index, source, edit=True)
         else:
-            await show_source_screen(callback, state, repo, source, page, edit=True)
+            await show_source_screen(callback, state, repo, source, edit=True)
     except Exception as e:
         await send_error_message(callback, e)
 
