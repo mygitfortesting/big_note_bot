@@ -22,6 +22,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from config import MAX_COLUMNS, get_sheet
 
@@ -89,6 +90,13 @@ class SheetCache:
         # (время записи, снимок); истёкшая копия не удаляется — она нужна
         # мягким фоллбэком при 429 Quota exceeded
         self._entries: dict[str, tuple[float, list[list[str]]]] = {}
+        self._stats = {
+            "hits": 0,
+            "misses": 0,
+            "stale_fallbacks": 0,
+            "updates": 0,
+            "invalidations": 0,
+        }
 
     def drop_stale(self, sheet: Any, user_id: int | None = None) -> None:
         """Помечает снимок листа устаревшим: следующее чтение пойдёт в Sheets."""
@@ -96,6 +104,7 @@ class SheetCache:
         with self._lock:
             hit = self._entries.get(key)
             if hit is not None:
+                self._stats["invalidations"] += 1
                 # заменяем время на «бесконечно давно», снимок остаётся для 429
                 self._entries[key] = (-self._ttl, hit[1])
 
@@ -117,7 +126,9 @@ class SheetCache:
         with self._lock:
             hit = self._entries.get(key)
             if hit and not force and now - hit[0] < self._ttl:
+                self._stats["hits"] += 1
                 return hit[1]
+            self._stats["misses"] += 1
 
         try:
             values = self._read_sheet(sheet)
@@ -126,18 +137,28 @@ class SheetCache:
                 hit = self._entries.get(key)
                 stale = hit[1] if hit else None
             if stale is not None and "429" in str(e):
+                with self._lock:
+                    self._stats["stale_fallbacks"] += 1
+                    stats = dict(self._stats)
                 logger.warning(
                     "Google Sheets quota exceeded — serving stale cache "
-                    "for key %s (%.0f s old)",
+                    "for key %s (%.0f s old); cache stats: %s",
                     key,
                     now - hit[0] if hit else 0,
+                    stats,
                 )
                 return stale
             raise
 
         with self._lock:
             self._entries[key] = (now, values)
+            self._stats["updates"] += 1
         return values
+
+    def stats(self) -> dict[str, int]:
+        """Снимок лёгких счётчиков кэша для диагностики и тестов."""
+        with self._lock:
+            return dict(self._stats)
 
     @staticmethod
     def _read_sheet(sheet: Any) -> list[list[str]]:
@@ -201,6 +222,7 @@ class SheetCache:
                     continue
                 values[row_index - 1] = pad_row(values[row_index - 1], col_index)
                 values[row_index - 1][col_index - 1] = value
+                self._stats["updates"] += 1
                 return True
             return False
 
@@ -222,8 +244,10 @@ class SheetCache:
                     return False
                 for key in keys:
                     self._entries[key] = (time.monotonic(), values)
+                self._stats["updates"] += 1
                 return True
             self._entries[self._key(user_id, sheet)] = (time.monotonic(), values)
+            self._stats["updates"] += 1
             return True
 
     def _entries_with_user(self, sheet: Any, user_id: int | None) -> list[str]:
@@ -242,12 +266,15 @@ class SheetCache:
         С user_id — точечно: только ключи этого пользователя.
         """
         with self._lock:
+            self._stats["invalidations"] += 1
             if user_id is None:
                 self._entries.clear()
-                return
-            prefix = f"values:{user_id}:"
-            for key in [k for k in self._entries if k.startswith(prefix)]:
-                self._entries.pop(key, None)
+            else:
+                prefix = f"values:{user_id}:"
+                for key in [k for k in self._entries if k.startswith(prefix)]:
+                    self._entries.pop(key, None)
+            stats = dict(self._stats)
+        logger.info("SheetCache invalidated; cache stats: %s", stats)
 
 
 _cache = SheetCache()
@@ -317,6 +344,73 @@ def generate_unique_id(existing: set[str]) -> str:
         candidate = uuid.uuid4().hex[:8]
         if candidate not in existing:
             return candidate
+
+
+def _normalized_title(value: str) -> str:
+    """TITLE для сравнения возможных дублей."""
+    return " ".join((value or "").strip().lower().split())
+
+
+def _normalized_url(value: str) -> str:
+    """URL с нормализованными scheme/host и без завершающего слеша."""
+    value = (value or "").strip()
+    if not value:
+        return ""
+    try:
+        parsed = urlsplit(value)
+        if not parsed.scheme or not parsed.hostname:
+            return value.rstrip("/").lower()
+        hostname = parsed.hostname.lower()
+        if ":" in hostname:
+            hostname = f"[{hostname}]"
+        if parsed.port is not None:
+            hostname = f"{hostname}:{parsed.port}"
+        if parsed.username is not None:
+            credentials = parsed.username
+            if parsed.password is not None:
+                credentials += f":{parsed.password}"
+            hostname = f"{credentials}@{hostname}"
+        return urlunsplit(
+            (
+                parsed.scheme.lower(),
+                hostname,
+                parsed.path.rstrip("/"),
+                parsed.query,
+                parsed.fragment,
+            )
+        )
+    except ValueError:
+        return value.rstrip("/").lower()
+
+
+def _normalized_contact(value: str) -> str:
+    """Игнорирует ведущий @ и разделители в телефонах/контактах."""
+    return "".join(
+        character for character in (value or "").casefold() if character.isalnum()
+    )
+
+
+def _is_contact_header(header: str) -> bool:
+    """Опознаёт типичные пользовательские колонки с контактными данными."""
+    name = header.strip().upper()
+    if name in {ID_HEADER, SCREEN_HEADER}:
+        return False
+    return any(
+        marker in name
+        for marker in (
+            "CONTACT",
+            "PHONE",
+            "EMAIL",
+            "E-MAIL",
+            "TELEGRAM",
+            "WHATSAPP",
+            "WECHAT",
+            "SKYPE",
+            "КОНТАКТ",
+            "ТЕЛЕФОН",
+            "ПОЧТ",
+        )
+    )
 
 
 def cell(row: Sequence[str], index: int, default: str = "") -> str:
@@ -547,21 +641,23 @@ class NoteRepository(_SheetBound):
 
     # --- чтение ---
 
-    def headers(self) -> list[str]:
-        return headers_of(self._all_values())
+    def headers(self, values: list[list[str]] | None = None) -> list[str]:
+        return headers_of(values if values is not None else self._all_values())
 
-    def list_sources(self) -> list[str]:
+    def list_sources(self, values: list[list[str]] | None = None) -> list[str]:
         """Уникальные источники (колонка SOURCE), по алфавиту без учёта регистра."""
-        return [source for source, _ in self.list_sources_with_counts()]
+        return [source for source, _ in self.list_sources_with_counts(values=values)]
 
-    def list_sources_with_counts(self) -> list[tuple[str, int]]:
+    def list_sources_with_counts(
+        self, values: list[list[str]] | None = None
+    ) -> list[tuple[str, int]]:
         """
         (источник, количество заметок) по алфавиту без учёта регистра.
 
         Строка-болванка (только SOURCE, без TITLE) даёт источник с нулём:
         он уже существует и ждёт первой заметки.
         """
-        values = self._all_values()
+        values = values if values is not None else self._all_values()
         headers = headers_of(values)
         if not headers:
             return []
@@ -594,17 +690,20 @@ class NoteRepository(_SheetBound):
         такую заметку нельзя открыть по кнопке в Telegram.
         """
         values = self._all_values(force)
+        return self._notes_from_values(values), headers_of(values)
+
+    def _notes_from_values(self, values: list[list[str]]) -> list[Note]:
+        """Заметки из уже взятого снимка, с дозаполнением пустых ID."""
         headers = headers_of(values)
         if not headers:
-            return [], []
+            return []
         self._ensure_missing_ids(values, headers)
         width = len(headers)
-        notes = [
+        return [
             Note(row_index, pad_row(row, width))
             for row_index, row in enumerate(values[1:], start=2)
             if _is_data_row(row, headers)
         ]
-        return notes, headers
 
     def _ensure_missing_ids(self, values: list[list[str]], headers: list[str]) -> None:
         """
@@ -643,12 +742,16 @@ class NoteRepository(_SheetBound):
                 logger.warning("Could not persist generated IDs: %s", e)
             invalidate_cache(self._user_id)
 
-    def list_by_source(self, source: str) -> list[Note]:
+    def list_by_source(
+        self, source: str, values: list[list[str]] | None = None
+    ) -> list[Note]:
         """Заметки источника: по SOURCE (без регистра), внутри — по TITLE."""
         wanted = (source or "").strip().lower()
-        all_notes, headers = self._all_notes()
+        snapshot = values if values is not None else self._all_values()
+        headers = headers_of(snapshot)
         if not headers:
             return []
+        all_notes = self._notes_from_values(snapshot)
         source_col = source_column_index(headers)
         notes = [
             note
@@ -657,6 +760,18 @@ class NoteRepository(_SheetBound):
         ]
         notes.sort(key=note_sort_key)
         return notes
+
+    def source_screen_data(
+        self, source: str
+    ) -> tuple[list[str], list[Note], list[str]]:
+        """Источники, заметки выбранного источника и шапка из одного снимка."""
+        values = self._all_values()
+        headers = headers_of(values)
+        if not headers:
+            return [], [], []
+        sources = self.list_sources(values)
+        notes = self.list_by_source(source, values)
+        return sources, notes, headers
 
     def find_by_title(self, query: str) -> list[Note]:
         """
@@ -670,7 +785,16 @@ class NoteRepository(_SheetBound):
         wanted = (query or "").strip().lower()
         if not wanted:
             return []
-        all_notes, headers = self._all_notes()
+        values = self._all_values()
+        return self._find_by_title_in(
+            self._notes_from_values(values), headers_of(values), wanted
+        )
+
+    @staticmethod
+    def _find_by_title_in(
+        all_notes: list[Note], headers: list[str], wanted: str
+    ) -> list[Note]:
+        """TITLE-матчи из переданного снимка, точные раньше частичных."""
         if not headers:
             return []
         title_col = title_column_index(headers)
@@ -688,7 +812,77 @@ class NoteRepository(_SheetBound):
         found.sort(key=note_sort_key)
         return found
 
-    def get_ai_prompt(self) -> str:
+    def find_by_title_or_contact(
+        self, query: str, values: list[list[str]] | None = None
+    ) -> list[Note]:
+        """Сначала ищет TITLE, затем контакты из того же снимка листа."""
+        wanted = (query or "").strip()
+        if not wanted:
+            return []
+        values = values if values is not None else self._all_values()
+        headers = headers_of(values)
+        notes = self._notes_from_values(values)
+        title_matches = self._find_by_title_in(notes, headers, wanted.lower())
+        if title_matches or not headers:
+            return title_matches
+        contact_query = _normalized_contact(wanted)
+        if not contact_query:
+            return []
+        contact_columns = [
+            index for index, header in enumerate(headers) if _is_contact_header(header)
+        ]
+        found = [
+            note
+            for note in notes
+            if any(
+                contact_query in _normalized_contact(note.value(index + 1))
+                for index in contact_columns
+            )
+        ]
+        found.sort(key=note_sort_key)
+        return found
+
+    def find_duplicates(
+        self,
+        source: str,
+        title: str,
+        url: str = "",
+        values: list[list[str]] | None = None,
+    ) -> list[Note]:
+        """Возможные дубли по нормализованному TITLE в SOURCE или URL по листу."""
+        snapshot = values if values is not None else self._all_values()
+        headers = headers_of(snapshot)
+        if not headers:
+            return []
+        wanted_source = (source or "").strip().lower()
+        wanted_title = _normalized_title(title)
+        wanted_url = _normalized_url(url)
+        url_col = next(
+            (
+                index + 1
+                for index, header in enumerate(headers)
+                if header.strip().upper() == "URL"
+            ),
+            None,
+        )
+        found: list[Note] = []
+        for note in self._notes_from_values(snapshot):
+            title_match = (
+                bool(wanted_title)
+                and note.source.strip().lower() == wanted_source
+                and _normalized_title(note.title) == wanted_title
+            )
+            url_match = (
+                bool(wanted_url)
+                and url_col is not None
+                and _normalized_url(note.value(url_col)) == wanted_url
+            )
+            if title_match or url_match:
+                found.append(note)
+        found.sort(key=note_sort_key)
+        return found
+
+    def get_ai_prompt(self, values: list[list[str]] | None = None) -> str:
         """
         Кастомные правила разбора для ✨ AI Note из служебной строки листа.
 
@@ -696,7 +890,7 @@ class NoteRepository(_SheetBound):
         текст из ``DESCRIPTION``; если конкретно она пуста — первую непустую
         колонку после ``TITLE``. Пустая строка — своих правил у пользователя нет.
         """
-        values = self._all_values()
+        values = values if values is not None else self._all_values()
         headers = headers_of(values)
         if not headers:
             return ""
@@ -736,6 +930,23 @@ class NoteRepository(_SheetBound):
             return None
         return self._locate_in(notes, note_id)
 
+    def get_with_headers(self, note_id: str) -> tuple[Note | None, list[str]]:
+        """Заметка и шапка на одном снимке, с тем же повторным чтением при miss."""
+        values = self._all_values()
+        headers = headers_of(values)
+        found = self._locate_in(self._notes_from_values(values), note_id)
+        if found is not None:
+            return found[1], headers
+        _drop_stale(self.sheet, self._user_id)
+        try:
+            values = self._all_values(force=True)
+        except Exception as e:
+            logger.warning("Re-read after failed get(%s): %s", note_id, e)
+            return None, headers
+        headers = headers_of(values)
+        found = self._locate_in(self._notes_from_values(values), note_id)
+        return (found[1] if found else None), headers
+
     @staticmethod
     def _locate_in(notes: list[Note], note_id: str) -> tuple[int, Note] | None:
         """Поиск заметки по ID в готовом списке строк листа."""
@@ -762,18 +973,24 @@ class NoteRepository(_SheetBound):
         existing = {note.note_id for note in self.list_notes() if note.note_id}
         return generate_unique_id(existing)
 
-    def create(self, source: str, title: str) -> str:
+    def create(
+        self,
+        source: str,
+        title: str,
+        snapshot: list[list[str]] | None = None,
+    ) -> str:
         """
         Создаёт заметку с новым ID и возвращает этот ID.
 
         Если для источника уже есть строка-болванка (только SOURCE, TITLE пуст),
         она заполняется на месте — дубликат источника не появляется. Иначе
         строка дописывается в конец во всю ширину шапки; в обоих случаях
-        лист затем сортируется по SOURCE и TITLE.
+        лист затем сортируется по SOURCE и TITLE. ``snapshot`` позволяет
+        вызывающему действию переиспользовать уже загруженный снимок.
         """
         # Шапка из снимка до записи: sort_notes затем опирается на кэш,
         # а не на повторное get_all_values().
-        cached = self._all_values()
+        cached = snapshot if snapshot is not None else self._all_values()
         headers = headers_of(cached) or list(BASE_HEADERS)
         if not headers_of(cached):  # пустой лист без шапки: восстанавливаем
             self.sheet.insert_row(headers, index=1, value_input_option="RAW")

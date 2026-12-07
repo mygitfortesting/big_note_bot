@@ -152,10 +152,9 @@ def source_of(headers: list[str], note: Note) -> str:
 
 def note_context(repo: NoteRepository, note_id: str) -> NoteContext | None:
     """Заметка + шапка в одном снимке листа (один запрос к Sheets)."""
-    note = repo.get(note_id)
+    note, headers = repo.get_with_headers(note_id)
     if note is None:
         return None
-    headers = repo.headers()
     return NoteContext(note=note, headers=headers, source=source_of(headers, note))
 
 

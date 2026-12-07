@@ -185,9 +185,10 @@ async def analyze(
     message: types.Message, repo: NoteRepository, image: bytes | None = None
 ) -> AiNoteDraft:
     """Разбор сообщения: чтение листа и модель — в отдельных потоках."""
-    sources = await asyncio.to_thread(repo.list_sources)
-    headers = await asyncio.to_thread(repo.headers)
-    prompt = await asyncio.to_thread(repo.get_ai_prompt)
+    snapshot = await asyncio.to_thread(repo.all_values)
+    headers = repo.headers(snapshot)
+    sources = repo.list_sources(snapshot)
+    prompt = repo.get_ai_prompt(snapshot)
     parser = ai_service()
     file_id = message.photo[-1].file_id if message.photo else ""
     text = message.caption or "" if message.photo else (message.text or "")
@@ -348,7 +349,11 @@ def _id_position(headers: list[str]) -> int:
     return 0
 
 
-def _append_note(repo: NoteRepository, draft: AiNoteDraft) -> str:
+def _append_note(
+    repo: NoteRepository,
+    draft: AiNoteDraft,
+    snapshot: list[list[str]] | None = None,
+) -> str:
     """
     Создаёт заметку из черновика и возвращает её ID (вызывать в потоке).
 
@@ -360,9 +365,9 @@ def _append_note(repo: NoteRepository, draft: AiNoteDraft) -> str:
     """
     source = draft.source.strip()
     title = draft.title.strip()
-    note_id = repo.create(source, title)
+    note_id = repo.create(source, title, snapshot=snapshot)
     snapshot = list(repo.all_values())
-    headers = headers_of(snapshot) or list(repo.headers())
+    headers = headers_of(snapshot)
     row = _row_for_values(headers, source, title, draft_fields(draft))
     id_col = _id_position(headers)
     found = next(
@@ -593,11 +598,31 @@ async def cb_ai_save(callback: types.CallbackQuery, state: FSMContext) -> None:
     user_id = write_user_id(callback, repo)
     async with user_lock(user_id):
         try:
-            note_id = await asyncio.to_thread(_append_note, repo, draft)
+            snapshot = await asyncio.to_thread(repo.all_values)
+            url = next(
+                (
+                    value
+                    for name, value in draft.fields.items()
+                    if name.strip().upper() == "URL"
+                ),
+                "",
+            )
+            duplicates = await asyncio.to_thread(
+                repo.find_duplicates, draft.source, draft.title, url, snapshot
+            )
+            note_id = await asyncio.to_thread(_append_note, repo, draft, snapshot)
         except Exception as e:
             await send_error_message(callback, e)
             return
-    await status_message(callback, buttons.NOTE_SAVED)
+    saved_message = buttons.NOTE_SAVED
+    if duplicates:
+        duplicate = duplicates[0]
+        warning = buttons.POSSIBLE_DUPLICATE.format(
+            title=escape_html(duplicate.title),
+            source=escape_html(duplicate.source),
+        )
+        saved_message = f"{saved_message}\n\n{warning}"
+    await status_message(callback, saved_message)
     await show_note(callback, note_id)
 
 

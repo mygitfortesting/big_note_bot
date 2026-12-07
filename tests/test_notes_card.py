@@ -439,6 +439,23 @@ def test_search_by_title_opens_single_card(
     assert Cb.note_edit_menu("1") in datas
 
 
+def test_search_by_contact_opens_matching_card(use_repo: UseRepo) -> None:
+    """Если TITLE не совпал, телефон ищется в контактной колонке."""
+    repo, _ = repo_for(
+        [["1", "Blog", "Contact name", "+1 (555) 010-20", "", ""]],
+        headers=["ID", "SOURCE", "TITLE", "CONTACT", "SCREEN", "COMMENT"],
+    )
+    use_repo(repo)
+    search_message = message("55501020", user_id=1)
+
+    asyncio.run(notes_handler.search_by_title(search_message, FakeState()))
+
+    assert "Contact name" in search_message.sent[-1]["text"]
+    assert Cb.note_edit_menu("1") in [
+        button.callback_data for button in flat(search_message.sent[-1]["reply_markup"])
+    ]
+
+
 def test_search_by_title_lists_several_matches(
     use_repo: UseRepo,
 ) -> None:

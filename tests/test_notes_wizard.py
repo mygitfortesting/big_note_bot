@@ -186,6 +186,20 @@ def test_select_source_then_name_creates_note(use_repo: UseRepo) -> None:
     assert state.state == NoteStates.wizard_step
 
 
+def test_wizard_warns_about_duplicate_but_creates_note(use_repo: UseRepo) -> None:
+    """Мастер предупреждает о похожем TITLE, но всё равно создаёт заметку."""
+    repo, sheet = repo_for([note_row("1", "Blog", "Existing")])
+    use_repo(repo)
+    state = FakeState()
+    asyncio.run(state.update_data(source="Blog"))
+    title_message = message("Existing", user_id=1)
+
+    asyncio.run(wizard_handler.got_note_title(title_message, state))
+
+    assert len(rows_by_header(sheet)) == 2
+    assert "⚠️ This may duplicate" in title_message.sent[0]["text"]
+
+
 # --- Шаги мастера ---
 
 

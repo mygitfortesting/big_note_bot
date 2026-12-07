@@ -434,7 +434,8 @@ async def search_by_title(message: types.Message, state: FSMContext) -> None:
     if repo is None:
         return
     try:
-        found = await asyncio.to_thread(repo.find_by_title, query)
+        snapshot = await asyncio.to_thread(repo.all_values)
+        found = await asyncio.to_thread(repo.find_by_title_or_contact, query, snapshot)
     except Exception as e:
         await send_error_message(message, e)
         return
@@ -448,7 +449,7 @@ async def search_by_title(message: types.Message, state: FSMContext) -> None:
     if len(found) == 1:
         await show_note(message, found[0].note_id)
         return
-    headers = repo.headers()
+    headers = repo.headers(snapshot)
     source_col = source_column_index(headers)
     lines = [
         f"{index}. <code>{escape_html(note_title(note, headers))}</code> "

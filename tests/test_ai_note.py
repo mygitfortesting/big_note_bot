@@ -495,6 +495,21 @@ def test_text_cascade_moves_to_next_provider(
         assert cohere_calls[0]["model"] == DEFAULT_BACKUP2_MODELS[0]
 
 
+def test_ai_cascade_logs_step_timing_and_final_model(
+    ai_client: UseAi, caplog: Any
+) -> None:
+    """Логи каскада содержат длительность шага, исход и итоговую модель."""
+    with caplog.at_level("INFO", logger="services.ai_parser"):
+        draft = AiNoteParser(
+            _client(ai_client), "test-model", fallback_models=()
+        ).parse("Forwarded text")
+
+    assert draft.model_name == f"{PROVIDER_GOOGLE}/test-model"
+    assert "elapsed_ms=" in caplog.text
+    assert "outcome=success" in caplog.text
+    assert f"final_step={PROVIDER_GOOGLE}/test-model" in caplog.text
+
+
 def test_invalid_json_tries_next_model_within_provider(ai_client: UseAi) -> None:
     """Невалидный JSON для текста — сразу следующая модель Google, а не ошибка."""
     fallbacks = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
@@ -959,6 +974,26 @@ def test_ai_note_draft_from_text_then_save(
     assert row["DESCRIPTION"] == "AI text" and row["PRICE"] == "10$"
     assert "AI title" in save.message.sent[-1]["text"]
     assert state.state is None
+
+
+def test_ai_note_warns_about_duplicate_but_saves(
+    use_repo: UseRepo, monkeypatch: pytest.MonkeyPatch, ai_client: UseAi
+) -> None:
+    """Нормализованный дубль вызывает предупреждение, но заметка сохраняется."""
+    existing = note_row("1", "Blog", "  AI   title ")
+    repo, sheet, state = _setup_ai(monkeypatch, ai_client, use_repo, rows=[existing])
+    _draft(state, "Some forwarded text")
+
+    save = callback(Cb.AI_SAVE)
+    asyncio.run(ai_note_handler.cb_ai_save(save, state))
+
+    matches = [
+        row for row in rows_by_header(sheet) if row["TITLE"].strip() == "AI title"
+    ]
+    assert len(matches) == 1
+    assert len(rows_by_header(sheet)) == 2
+    assert "⚠️ This may duplicate" in save.message.sent[0]["text"]
+    assert buttons.NOTE_SAVED in save.message.sent[0]["text"]
 
 
 def test_ai_note_follows_renamed_and_new_columns(

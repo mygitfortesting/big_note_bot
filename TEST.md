@@ -45,6 +45,12 @@ pytest tests -m "not integration" -q
 | `test_list_notes_sorted_by_source_then_title` | Все заметки: сначала SOURCE, внутри — TITLE, без учёта регистра. |
 | `test_note_sort_key_ignores_case_and_spaces` | Ключ порядка — `((source, title))` без регистра и лишних пробелов. |
 | `test_find_by_title_follows_source_title_order` | Совпадения поиска тоже упорядочены по SOURCE, затем TITLE. |
+| `test_find_by_title_or_contact_falls_back_to_contacts` | При отсутствии совпадения TITLE ищутся нормализованные телефоны и контакты из `CONTACT`, `CONTACTS` и профильных колонок. |
+| `test_find_by_title_or_contact_keeps_title_priority` | Совпадение TITLE имеет приоритет над совпадением контактных данных. |
+| `test_find_duplicates_matches_normalized_title_or_url` | Возможные дубли определяются по нормализованному TITLE в SOURCE и по нормализованному URL по листу. |
+| `test_search_reuses_one_snapshot` | Поиск и формирование результатов используют один снимок листа, не выполняя повторное чтение. |
+| `test_source_screen_data_reuses_one_snapshot` | Источники, заметки и шапка для экрана источника вычисляются из одного снимка. |
+| `test_sheet_cache_tracks_and_logs_counters` | Счётчики кэша учитывают hit/miss, fallback при 429, обновления и инвалидации; сводка попадает в лог. |
 | `test_list_by_source_is_case_insensitive` | Регистр имени источника не мешает выборке. |
 | `test_list_sources_with_counts` | Счётчик заметок по источникам не плодит дубликатов из-за регистра. |
 
@@ -141,6 +147,7 @@ pytest tests -m "not integration" -q
 | `test_screenshot_without_photo_sends_warning` | Пустой список фото: предупреждение без записи в таблицу. |
 | `test_screenshot_without_screen_column_reports_error` | Нет колонки SCREEN: `ValueError` перехвачен, бот не падает. |
 | `test_search_by_title_opens_single_card` | Уникальное совпадение TITLE сразу открывает карточку. |
+| `test_search_by_contact_opens_matching_card` | При отсутствии совпадения TITLE контакт ищется по нормализованному номеру, открывается карточка заметки. |
 | `test_search_by_title_lists_several_matches` | Несколько совпадений — нумерованный список с источником. |
 | `test_search_by_title_nothing_found` | Ничего не найдено — сообщение с экранированным запросом. |
 | `test_search_ignores_commands` | Слэш-команды не перехватываются поиском. |
@@ -175,6 +182,7 @@ pytest tests -m "not integration" -q
 | `test_add_source_lists_existing_sources_and_cancel` | «/add_source» и «➕ Add source» (`start_add_source`): уникальный список источников, Cancel и Main menu. |
 | `test_add_source_prompt_formatting` | Промпт нового источника: список уникален, имя экранируется, без источников нет «Existing:». |
 | `test_select_source_then_name_creates_note` | Источник → TITLE → заметка создана и отсортирована. |
+| `test_wizard_warns_about_duplicate_but_creates_note` | Возможный дубль TITLE в выбранном источнике предупреждается, но создание продолжается. |
 
 ### Шаги мастера
 
@@ -300,6 +308,7 @@ async-клиент не годится. Сценарии собираются х
 | --- | --- |
 | `test_ai_service_chain_builds_providers` | Сборка каскада по наличным ключам (`parametrize`): все три ➔ `Google ➔ OpenRouter ➔ Cohere`, только Google ➔ только Google, без ключей ➔ `RuntimeError` (`has_ai_key`). Проверяет дефолтные base_url/модели, клиенты `OpenAI(max_retries=0)`, у Google без `AI_MODEL` — встроенный список и Vision-модели. |
 | `test_text_cascade_moves_to_next_provider` | Текст (`parametrize`): отказ ступени (`RuntimeError` со статусом) — Google ➔ OpenRouter, Google+OpenRouter ➔ Cohere; `model_name` = `OpenRouter/openrouter/free` или `Cohere/<первая command-модель>`. |
+| `test_ai_cascade_logs_step_timing_and_final_model` | Для ступени каскада в логе есть `elapsed_ms`, исход шага и итоговая пара provider/model. |
 | `test_invalid_json_tries_next_model_within_provider` | Невалидный JSON для текста — без падения: явные `fallbacks = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")`, `calls` проходит по `["first-model", *fallbacks]`. |
 | `test_split_models_merges_primary_and_fallbacks` | `split_models`: основная модель + запасные (без потерь), список через `,`/`;`/пробелы, без дублей, только fallback и пусто. |
 
@@ -321,6 +330,7 @@ async-клиент не годится. Сценарии собираются х
 | `test_ai_note_entry_points_share_scenario` | Smoke: «/ai_note» и «✨ AI Note» приводят к одному хендлеру `start_ai_note` — экран `AI_NOTE_PROMPT` и состояние `wait_message`.
 | `test_ai_note_entry_points_explain_missing_key` | Без единого ключа (даже если задан резервный) обе точки входа отвечают `AI_NO_KEY` и не входят в состояние ожидания. |
 | `test_ai_note_draft_from_text_then_save` | Текст → статус анализа → «✨ AI Draft» с кнопками → «✅ Save» пишет поля и открывает карточку; строка ищется по `TITLE`. |
+| `test_ai_note_warns_about_duplicate_but_saves` | Совпавший после нормализации TITLE вызывает мягкое предупреждение, но заметка всё равно сохраняется. |
 | `test_ai_note_follows_renamed_and_new_columns` | `DESCRIPTION` ➔ `SUMMARY` и новая `SALARY`: попадают в системный промпт, предпросмотр и соответствующие колонки листа. |
 | `test_ai_note_photo_saves_file_id_into_screen` | Фото разбирается, при сохранении `file_id` самого большого размера попадает в SCREEN. |
 | `test_ai_note_link_uses_page_title` | Ссылка: страница загружается через `fetch_page` и попадает в разбор. |

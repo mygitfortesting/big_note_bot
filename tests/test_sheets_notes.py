@@ -12,6 +12,7 @@ from services.sheets import (
     TITLE_HEADER,
     Note,
     NoteRepository,
+    SheetCache,
     column_letter,
     headers_of,
     note_sort_key,
@@ -191,6 +192,140 @@ def test_find_by_title_follows_source_title_order() -> None:
     repo, _ = repo_for(rows)
 
     assert [note.note_id for note in repo.find_by_title("e")] == ["3", "2", "1"]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_id"),
+    [
+        pytest.param("+1 (555) 010-20", "1", id="phone-separators"),
+        pytest.param("@Alice_Example", "2", id="handle-prefix"),
+        pytest.param("aliceexample", "2", id="handle-normalized"),
+    ],
+)
+def test_find_by_title_or_contact_falls_back_to_contacts(
+    query: str, expected_id: str
+) -> None:
+    """Поиск контактов нормализует телефоны и @handle, сохраняя порядок."""
+    headers = [
+        "ID",
+        "SOURCE",
+        "TITLE",
+        "Phone number",
+        "CONTACTS",
+        "SCREEN",
+    ]
+    rows = [
+        ["1", "Blog", "Older", "+1 (555) 010-20", "", "must-not-match"],
+        ["2", "Blog", "Newer", "", "@Alice_Example", ""],
+    ]
+    repo, _ = repo_for(rows, headers=headers)
+
+    assert [note.note_id for note in repo.find_by_title_or_contact(query)] == [
+        expected_id
+    ]
+
+
+def test_find_by_title_or_contact_keeps_title_priority() -> None:
+    """Совпадение TITLE имеет приоритет над совпадением контактной колонки."""
+    headers = ["ID", "SOURCE", "TITLE", "CONTACT", "SCREEN"]
+    rows = [
+        ["1", "Blog", "Exact", "different", ""],
+        ["2", "Blog", "Other", "Exact", ""],
+    ]
+    repo, _ = repo_for(rows, headers=headers)
+
+    assert [note.note_id for note in repo.find_by_title_or_contact("Exact")] == ["1"]
+
+
+@pytest.mark.parametrize(
+    ("source", "title", "url", "expected_id"),
+    [
+        pytest.param("blog", "  Hello   World ", "", "1", id="title-normalization"),
+        pytest.param(
+            "Other",
+            "Different title",
+            "HTTPS://EXAMPLE.COM/article/",
+            "2",
+            id="url-normalization",
+        ),
+    ],
+)
+def test_find_duplicates_matches_normalized_title_or_url(
+    source: str, title: str, url: str, expected_id: str
+) -> None:
+    """Дубли ищутся по нормализованному TITLE в источнике или URL по листу."""
+    repo, _ = repo_for(
+        [
+            note_row("1", "Blog", "Hello World"),
+            note_row("2", "Other", "Another", url="https://example.com/article"),
+        ]
+    )
+
+    assert [note.note_id for note in repo.find_duplicates(source, title, url)] == [
+        expected_id
+    ]
+
+
+def test_search_reuses_one_snapshot() -> None:
+    """Поиск и отображение заголовков работают на одном снимке листа."""
+    repo, sheet = repo_for(
+        [["1", "Blog", "Old", "+1 (555) 010-20", "", ""]],
+        headers=["ID", "SOURCE", "TITLE", "CONTACT", "SCREEN", "COMMENT"],
+    )
+    counting = _CountingSheet(sheet)
+    repo._sheet = counting
+    snapshot = repo.all_values()
+
+    found = repo.find_by_title_or_contact("55501020", snapshot)
+    headers = repo.headers(snapshot)
+
+    assert [note.note_id for note in found] == ["1"]
+    assert headers[3] == "CONTACT"
+    assert counting.reads == 2  # один снимок: FakeSheet get + fallback get_all_values
+
+
+def test_source_screen_data_reuses_one_snapshot() -> None:
+    """Данные экрана источника (источники, заметки, шапка) читаются вместе."""
+    repo, sheet = repo_for(
+        [note_row("1", "Blog", "Post"), note_row("2", "Other", "Else")]
+    )
+    counting = _CountingSheet(sheet)
+    repo._sheet = counting
+
+    sources, notes, headers = repo.source_screen_data("Blog")
+
+    assert sources == ["Blog", "Other"]
+    assert [note.note_id for note in notes] == ["1"]
+    assert headers == list(NOTES_HEADERS)
+    assert counting.reads == 2  # один снимок: FakeSheet get + fallback get_all_values
+
+
+def test_sheet_cache_tracks_and_logs_counters(caplog: pytest.LogCaptureFixture) -> None:
+    """Счётчики фиксируют hit/miss, fallback 429, обновление и invalidation."""
+    cache = SheetCache()
+    sheet = FakeSheet(headers=list(NOTES_HEADERS), rows=[note_row("1", "Blog", "a")])
+    setattr(sheet, "title", "Metrics")
+
+    cache.get_values(sheet)
+    cache.get_values(sheet)
+    cache.drop_stale(sheet)
+
+    def fail_read(_: object) -> list[list[str]]:
+        raise RuntimeError("429 Quota exceeded")
+
+    cache._read_sheet = fail_read  # type: ignore[method-assign]
+    with caplog.at_level("INFO", logger="services.sheets"):
+        cache.get_values(sheet)
+        cache.invalidate()
+
+    assert cache.stats() == {
+        "hits": 1,
+        "misses": 2,
+        "stale_fallbacks": 1,
+        "updates": 1,
+        "invalidations": 2,
+    }
+    assert "cache stats" in caplog.text
 
 
 def test_list_by_source_is_case_insensitive() -> None:

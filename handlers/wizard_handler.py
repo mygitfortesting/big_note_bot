@@ -157,9 +157,25 @@ async def got_note_title(message: types.Message, state: FSMContext) -> None:
     user_id = write_user_id(message, repo)
     async with user_lock(user_id):
         try:
-            note_id = await asyncio.to_thread(repo.create, source, title)
+            snapshot = await asyncio.to_thread(repo.all_values)
+            duplicates = await asyncio.to_thread(
+                repo.find_duplicates, source, title, "", snapshot
+            )
+            note_id = await asyncio.to_thread(repo.create, source, title, snapshot)
+            headers = repo.headers(snapshot)
             # Тот же объект репозитория дальше: его кэш уже содержит новую заметку.
-            await start_note_wizard(message, repo, note_id, source, title, state)
+            if duplicates:
+                duplicate = duplicates[0]
+                await status_message(
+                    message,
+                    buttons.POSSIBLE_DUPLICATE.format(
+                        title=escape_html(duplicate.title),
+                        source=escape_html(duplicate.source),
+                    ),
+                )
+            await start_note_wizard(
+                message, repo, note_id, source, title, state, headers=headers
+            )
         except Exception as e:
             await send_error_message(message, e)
 
@@ -174,6 +190,7 @@ async def start_note_wizard(
     source: str,
     title: str,
     state: FSMContext,
+    headers: list[str] | None = None,
 ) -> None:
     """
     После ввода TITLE предлагает заполнить остальные колонки по шагам.
@@ -181,7 +198,8 @@ async def start_note_wizard(
     Список колонок (без ID, SOURCE и TITLE), ``title`` и текущий индекс
     хранятся в FSMContext; если заполнять больше нечего — сразу карточка.
     """
-    headers = await asyncio.to_thread(repo.headers)
+    if not headers:
+        headers = await asyncio.to_thread(repo.headers)
     columns = _wizard_columns(headers)
     if not columns:
         await _show_card(event, note_id)

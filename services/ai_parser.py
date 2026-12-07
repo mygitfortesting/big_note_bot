@@ -734,8 +734,12 @@ class AiNoteParser:
         user = self._content(text, image)
         problem: Exception | None = None
         deadline = time.monotonic() + CASCADE_TIMEOUT
+        timed_out = False
+        last_step = ""
         for provider in self.providers(image):
             for model in provider.steps(image):
+                step = model_label(provider.name, model)
+                last_step = step
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     logger.warning(
@@ -744,7 +748,15 @@ class AiNoteParser:
                         provider.name,
                         model,
                     )
+                    logger.info(
+                        "AI cascade step provider=%s model=%s elapsed_ms=0 "
+                        "outcome=cascade_timeout",
+                        provider.name,
+                        model,
+                    )
+                    timed_out = True
                     break
+                step_started = time.perf_counter()
                 try:
                     raw = self._ask(
                         provider, model, system, user, min(MODEL_TIMEOUT, remaining)
@@ -752,6 +764,14 @@ class AiNoteParser:
                 except Exception as error:
                     problem = error
                     if image is not None and is_vision_error(error):
+                        elapsed_ms = int((time.perf_counter() - step_started) * 1000)
+                        logger.info(
+                            "AI cascade step provider=%s model=%s elapsed_ms=%d "
+                            "outcome=vision_error",
+                            provider.name,
+                            model,
+                            elapsed_ms,
+                        )
                         # Не фото-модель: пробуем следующую модель Google.
                         logger.warning(
                             "AI provider %s model %s cannot read images: %s",
@@ -761,7 +781,27 @@ class AiNoteParser:
                         )
                         continue
                     if not _is_retryable(error):
+                        elapsed_ms = int((time.perf_counter() - step_started) * 1000)
+                        logger.info(
+                            "AI cascade step provider=%s model=%s elapsed_ms=%d "
+                            "outcome=error",
+                            provider.name,
+                            model,
+                            elapsed_ms,
+                        )
+                        logger.info(
+                            "AI cascade finished outcome=error final_step=%s",
+                            step,
+                        )
                         raise
+                    elapsed_ms = int((time.perf_counter() - step_started) * 1000)
+                    logger.info(
+                        "AI cascade step provider=%s model=%s elapsed_ms=%d "
+                        "outcome=retry",
+                        provider.name,
+                        model,
+                        elapsed_ms,
+                    )
                     logger.warning(
                         "AI provider %s model %s failed: %s",
                         provider.name,
@@ -773,6 +813,14 @@ class AiNoteParser:
                     draft = self._draft_from(raw, file_id=file_id, wanted=columns)
                 except AiDraftError as error:
                     problem = error
+                    elapsed_ms = int((time.perf_counter() - step_started) * 1000)
+                    logger.info(
+                        "AI cascade step provider=%s model=%s elapsed_ms=%d "
+                        "outcome=invalid_json",
+                        provider.name,
+                        model,
+                        elapsed_ms,
+                    )
                     if page_kind(text) != "link":
                         logger.warning(
                             "AI provider %s model %s returned no usable JSON: %r",
@@ -789,15 +837,46 @@ class AiNoteParser:
                         text.strip(),
                         (raw or "").strip()[:RAW_PREVIEW_LIMIT],
                     )
+                    logger.info(
+                        "AI cascade finished outcome=link_fallback final_step=%s",
+                        step,
+                    )
                     return self._link_draft(text, file_id=file_id, wanted=columns)
 
+                elapsed_ms = int((time.perf_counter() - step_started) * 1000)
+                logger.info(
+                    "AI cascade step provider=%s model=%s elapsed_ms=%d "
+                    "outcome=success",
+                    provider.name,
+                    model,
+                    elapsed_ms,
+                )
                 draft.model_name = model_label(provider.name, model)
+                logger.info(
+                    "AI cascade finished outcome=success final_step=%s",
+                    draft.model_name,
+                )
                 return draft
+            if timed_out:
+                break
         if image is not None:
             # Фото: резервов нет, Google не справился — нужна Vision-модель.
+            logger.info(
+                "AI cascade finished outcome=vision_error final_step=%s",
+                last_step or "none",
+            )
             raise AiVisionError("All Google AI Studio models failed on the photo.")
         if problem is not None:
+            logger.info(
+                "AI cascade finished outcome=%s final_step=%s",
+                "cascade_timeout" if timed_out else "exhausted",
+                last_step or "none",
+            )
             raise problem
+        logger.info(
+            "AI cascade finished outcome=link_fallback final_step=%s",
+            last_step or "none",
+        )
         return self._link_draft(text, file_id=file_id, wanted=columns)
 
     @staticmethod

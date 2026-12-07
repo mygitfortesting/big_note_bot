@@ -157,8 +157,7 @@ async def cb_note_back(callback: types.CallbackQuery, state: FSMContext) -> None
     if ref is None or repo is None:
         return
     try:
-        note = await asyncio.to_thread(repo.get, ref.note_id)
-        headers = repo.headers() if note is not None else []
+        note, headers = await asyncio.to_thread(repo.get_with_headers, ref.note_id)
     except Exception as e:
         await send_error_message(callback, e)
         return
@@ -250,9 +249,9 @@ async def show_source_screen(
     ``edit`` перерисовывает текущее сообщение вместо отправки нового.
     """
     try:
-        sources = list(await asyncio.to_thread(repo.list_sources))
-        notes = list(await asyncio.to_thread(repo.list_by_source, source))
-        headers = repo.headers()
+        sources, notes, headers = await asyncio.to_thread(
+            repo.source_screen_data, source
+        )
     except Exception as e:
         await send_error_message(event, e)
         return
