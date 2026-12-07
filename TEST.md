@@ -205,7 +205,7 @@ pytest tests -m "not integration" -q
 | --- | --- |
 | `test_wizard_starts_after_title` | Мастер спрашивает DESCRIPTION (первая пользовательская колонка, не ID/SOURCE/TITLE), показывает TITLE и кнопки шага; порядок шагов — DESCRIPTION, URL, SCREEN, STATUS, COMMENT. |
 | `test_wizard_full_walkthrough` | Текст → Next (SCREEN, STATUS) → последнее поле COMMENT → открывается карточка. |
-| `test_wizard_done_opens_card` | «💚 Done» открывает карточку заметки. |
+| `test_wizard_done_opens_card` | «💚 End» открывает карточку заметки. |
 | `test_wizard_another_note_same_source` | «➕ Add another note» снова просит TITLE того же источника. |
 | `test_wizard_buttons_work_after_fsm_reset` | Кнопки мастера работают с пустым FSM (рестарт сервера). |
 | `test_wizard_photo_uses_next_then_saves_file_id` | «⏭ Next» доводит до SCREEN, фото пишет file_id в SCREEN и переводит на шаг STATUS (индекс 3), затем COMMENT. |

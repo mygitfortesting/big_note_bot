@@ -56,9 +56,9 @@ STATUS_CARD_LABEL = "{icon} <b>{status}</b>"
 STATUS_FILTER_PROMPT = "🔎 <b>Status:</b> {status}"
 
 # --- Мастер заполнения новой заметки ---
-#: «⏭ Next» — следующая колонка, «💚 Done» — оставить как есть.
+#: «⏭ Next» — следующая колонка, «💚 End» — оставить как есть.
 NEXT_FIELD = "⏭ Next Field"
-DONE_NOTE = "💚  Done"
+DONE_NOTE = "💚 End"
 #: «➕ Add another note» — снова TITLE для того же источника.
 ADD_ANOTHER_NOTE = "➕ Add another note"
 
